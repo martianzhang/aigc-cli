@@ -180,6 +180,48 @@ aigc-cli ocr scan invoice.png --provider deepseek -o -
 - `--model` / `--prompt` / `--lang` / `--engine` / `--pages` / `--json` / `--inject-json` 对该端点无效，显式使用会提示忽略（`--pages` 不生效是因为服务端一次识别整份文件）。
 - 输出仍写 `<name>.md`（逐页文本以空行分隔），`-o -` 打印到 stdout。
 
+### PaddleOCR-VL（异步任务）
+
+百度 AI Studio 的 PaddleOCR-VL 走**异步任务**：先 `POST` 提交文件，再轮询任务状态，完成后下载 JSONL 结果。返回的是版面感知的 Markdown（标题、表格、公式、阅读顺序），适合整份 PDF / 扫描件。
+
+```yaml
+providers:
+  paddleocr:
+    type: paddleocr        # 可省略：paddleocr.aistudio-app.com 域名会自动识别
+    api_key: "your-aistudio-token"
+    base_url: "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs"
+
+defaults:
+  ocr:
+    provider: "paddleocr"
+```
+
+`base_url` 可以写完整的 `/api/v2/ocr/jobs`，也可以只写 `https://paddleocr.aistudio-app.com`；不写时默认官方 job 地址。
+
+```bash
+aigc-cli ocr scan report.pdf --provider paddleocr
+aigc-cli ocr scan https://example.com/report.pdf --provider paddleocr   # 支持 URL 输入
+aigc-cli ocr scan report.pdf --provider paddleocr --model PaddleOCR-VL-1.8
+aigc-cli ocr scan report.pdf --provider paddleocr -o -                  # 打印到 stdout
+```
+
+- 默认模型 `PaddleOCR-VL-1.8`；`--model` / `defaults.ocr.model` / `providers.*.model` 可覆盖。
+- `--json` 整体替换 `optionalPayload`，`--inject-json` 在其上增量合并。默认值与官方示例一致：
+
+  ```json
+  {"useDocOrientationClassify":false,"useDocUnwarping":false,"useChartRecognition":false}
+  ```
+
+  ```bash
+  # 开启图表识别
+  aigc-cli ocr scan report.pdf --provider paddleocr \
+    --inject-json '{"useChartRecognition":true}'
+  ```
+
+- 提交后每 5 秒轮询一次，最多等待 30 分钟；`--timeout` 可改总等待时间。
+- 结果写 `<name>.md`；`markdown.images` 中的图片会下载到 `<name>.assets/` 并改写为相对链接。`-o -` 不下载图片，保留远程 URL。
+- `--prompt` / `--ask` / `--pages` / `--engine` / `--lang` / `--spellcheck` / `--purpose` 对该端点无效，显式使用会提示忽略。
+
 ### 文档解析（SoMark / OXR）
 
 PDF 或整页文档真正需要的是**版面 + 表格 + 公式 + 阅读顺序**，不是逐行文字。这类需求走 SoMark / OXR 文档解析 API：服务端做版面分析，直接返回带标题层级、Markdown 表格和 LaTeX 公式的完整 Markdown，比逐页 OCR 再拼接更准。

@@ -13,6 +13,7 @@ const (
 	ProviderAnthropic             ProviderType = "anthropic"               // Anthropic Messages API
 	ProviderLocal                 ProviderType = "local"                   // Local ONNX models (ocr/vision/detect/background)
 	ProviderSomark                ProviderType = "somark"                  // SoMark / OXR document-parse API (/parse/sync, multipart)
+	ProviderPaddleOCR             ProviderType = "paddleocr"               // PaddleOCR-VL async job API (submit → poll → JSONL)
 	ProviderDeepSeek              ProviderType = "deepseek"                // DeepSeek API (OpenAI-compatible chat + /v1/tools/{ocr,asr,tts})
 	ProviderTencent               ProviderType = "tencent"                 // Tencent Cloud TokenHub (native Hy-World panorama/3D paths)
 )

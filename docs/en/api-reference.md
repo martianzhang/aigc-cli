@@ -26,6 +26,7 @@ Provider detection uses `base_url` pattern matching:
 | `openai.com`, `openai.azure.com`, `ofox.ai`, `ofox.run`, `ofox.io` | OpenAI-family (image input auto-routes to multipart `POST /images/edits`) |
 | `openlux.ai` (in URL) | OpenLux |
 | `somark.ai`, `somark.cn`, `somark.tech` | SoMark / OXR document parse (`POST /parse/sync`, not chat) |
+| `paddleocr.aistudio-app.com` | PaddleOCR-VL async OCR jobs (submit → poll → JSONL, not chat) |
 | `api.deepseek.com` | DeepSeek (OpenAI-compatible chat; OCR/ASR/TTS via `/v1/tools/*`) |
 | `tencentcloudmaas.com` | Tencent TokenHub (native Hy-World panorama/3D paths, not `/images/generations`) |
 | `localhost` or `127.0.0.1` | Local (no API Key) |
@@ -99,6 +100,38 @@ No config is required either: `--provider deepseek` plus `DEEPSEEK_API_KEY`.
 
 > Implementation: `internal/provider/deepseek_tools.go` (`DeepSeekOCR` /
 > `DeepSeekTranscribe` / `DeepSeekTTS`); routing via `provider.IsDeepSeekProvider`.
+
+## PaddleOCR-VL (Async OCR)
+
+PaddleOCR-VL uses an **async job** protocol: submit a file, poll the job, then
+download the JSONL result. It is not OpenAI-compatible; `type: paddleocr` or a
+`paddleocr.aistudio-app.com` host is detected and routed automatically.
+
+| Endpoint | Purpose | Request | Response |
+|---|---|---|---|
+| `POST /api/v2/ocr/jobs` | Submit an OCR job | local file multipart: `file` + `model` + `optionalPayload` (JSON string); URL mode JSON: `fileUrl` + `model` + `optionalPayload` (object) | `data.jobId` |
+| `GET /api/v2/ocr/jobs/{jobId}` | Poll status | — | `data.state` (pending/running/done/failed), `extractProgress`, `resultUrl.jsonUrl`, `errorMsg` |
+| `GET {jsonUrl}` | Download result | — | JSONL; each line has `result.layoutParsingResults[]` with `markdown.text` / `markdown.images` |
+
+- Auth: `Authorization: Bearer <token>`.
+- Default model `PaddleOCR-VL-1.8`; override with `--model` or `providers.*.model`.
+- Default `optionalPayload`: `{"useDocOrientationClassify":false,"useDocUnwarping":false,"useChartRecognition":false}`. The CLI exposes it through the shared `--json` (replace) and `--inject-json` (merge) flags.
+- Polls every 5 seconds for up to 30 minutes; `--timeout` caps the total wait.
+
+```yaml
+providers:
+  paddleocr:
+    type: paddleocr        # optional: paddleocr.aistudio-app.com is auto-detected
+    api_key: "your-aistudio-token"
+    base_url: "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs"
+
+defaults:
+  ocr: { provider: paddleocr }
+```
+
+> Implementation: `internal/provider/paddleocr.go` (`PaddleOCRScan` /
+> `PaddleOCRJobEndpoint`); routing via `provider.IsPaddleOCRProvider`; image
+> localization in `internal/cli/ocr/ocr_paddleocr.go`.
 
 ## Tencent Cloud TokenHub (Hy-World Panorama)
 

@@ -160,11 +160,12 @@ aigc-cli
 ├── music          音乐生成（APIMart suno/flowmusic 异步，OpenRouter Lyria 同步流式，百炼 Fun-Music）  →  docs/zh/guide-music.md
 │   ├── generate / gen  提交音乐生成任务
 │   └── query           查询音乐任务状态并下载
-├── ocr            离线文字识别（DBNet + CRNN，ONNX 本地推理）            →  docs/zh/guide-ocr.md
+├── ocr            文字识别（本地 ONNX / DeepSeek / PaddleOCR-VL 异步 OCR / SoMark 文档解析） →  docs/zh/guide-ocr.md
 │   ├── init        下载 OCR 模型
-│   └── scan        识别图片中的文字
+│   └── scan        识别图片中的文字、解析 PDF
 │                   --engine auto|pdf|ocr  PDF 处理模式（默认: auto）
 │                   --preview              预览识别结果
+│                   --provider <name>      PaddleOCR-VL（异步任务、支持 URL）或 SoMark（版面/表格/公式）
 ├── background / bg  AI 背景去除（基于 RMBG 2.0 语义分割，纯离线 ONNX 推理）  →  docs/zh/guide-background.md
 ├── midjourney / mj                                                       →  docs/zh/guide-midjourney.md
 │   └── mj     别名，同上

@@ -10,9 +10,10 @@ import "github.com/martianzhang/aigc-cli/internal/types"
 // Adding a provider type that ships with a public endpoint is a single line
 // here — ResolveCmdProvider stays free of per-type branches.
 var builtinBaseURLs = map[types.ProviderType]string{
-	types.ProviderSomark:   SomarkBaseURL,
-	types.ProviderDeepSeek: DeepSeekBaseURL,
-	types.ProviderTencent:  TencentBaseURL,
+	types.ProviderSomark:    SomarkBaseURL,
+	types.ProviderPaddleOCR: PaddleOCRBaseURL,
+	types.ProviderDeepSeek:  DeepSeekBaseURL,
+	types.ProviderTencent:   TencentBaseURL,
 }
 
 // builtinBaseURL returns the canonical endpoint for a provider type, or ""

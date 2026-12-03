@@ -43,22 +43,43 @@ func runOCRScan(cmd *cobra.Command, args []string) error {
 	}
 
 	// Check if file exists
-	if _, err := os.Stat(inputPath); err != nil {
-		return fmt.Errorf("file not found: %s", inputPath)
+	p := options.Shared.ResolveProvider(options.ProviderNameOCR)
+	remote := isRemoteInput(inputPath)
+	if !remote {
+		if _, err := os.Stat(inputPath); err != nil {
+			return fmt.Errorf("file not found: %s", inputPath)
+		}
 	}
 
 	// ── Document-parse providers (SoMark / OXR) ──
 	// These parse the whole document server-side: no local text extraction,
 	// no per-page OCR, and no prompt. Handle images and PDFs identically.
-	if docProvider := options.Shared.ResolveProvider(options.ProviderNameOCR); provider.IsDocumentProvider(docProvider) {
-		return scanWithSomark(cmd, docProvider, inputPath)
+	if provider.IsDocumentProvider(p) {
+		if remote {
+			return fmt.Errorf("%s accepts local files only; download the document first", p.Name)
+		}
+		return scanWithSomark(cmd, p, inputPath)
+	}
+
+	// ── PaddleOCR-VL async job API ──
+	// Accepts images, PDFs and HTTP(S) URLs, so it runs before local PDF
+	// extraction and returns layout-aware Markdown per page.
+	if provider.IsPaddleOCRProvider(p) {
+		return scanWithPaddleOCR(cmd, p, inputPath)
 	}
 
 	// ── DeepSeek OCR API ──
 	// The server accepts images, PDFs and Office documents directly, so this
 	// runs before local PDF extraction and returns per-page text.
-	if deepSeekProvider := options.Shared.ResolveProvider(options.ProviderNameOCR); provider.IsDeepSeekProvider(deepSeekProvider) {
-		return scanWithDeepSeek(cmd, deepSeekProvider, inputPath)
+	if provider.IsDeepSeekProvider(p) {
+		if remote {
+			return fmt.Errorf("%s accepts local files only; download the document first", p.Name)
+		}
+		return scanWithDeepSeek(cmd, p, inputPath)
+	}
+
+	if remote {
+		return fmt.Errorf("URL input is only supported by PaddleOCR; download the document first")
 	}
 
 	// Handle PDF input — skip online OCR, use text extraction or scan
@@ -70,7 +91,6 @@ func runOCRScan(cmd *cobra.Command, args []string) error {
 	// Only activate when explicitly configured via defaults.ocr.provider
 	// or --provider flag (p.Name non-empty), OR when type is ollama.
 	// Global fallback (empty p.Name, type=openai) skips online mode.
-	p := options.Shared.ResolveProvider(options.ProviderNameOCR)
 	if provider.IsOnlineProvider(p) {
 		// Model priority: --model flag > p.Model (from provider config)
 		if ocrScanModel != "" {
@@ -142,4 +162,11 @@ func scanImage(cmd *cobra.Command, img image.Image, inputPath string) error {
 	}
 
 	return saveOCRResult(cmd, result, inputPath)
+}
+
+// isRemoteInput reports whether inputPath is an HTTP(S) URL rather than a
+// local file. Only PaddleOCR accepts remote URLs.
+func isRemoteInput(inputPath string) bool {
+	lower := strings.ToLower(strings.TrimSpace(inputPath))
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }

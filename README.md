@@ -164,12 +164,12 @@ aigc-cli
 ├── music      AI music generation (APIMart suno/flowmusic async, OpenRouter Lyria sync, Bailian Fun-Music)  →  docs/en/guide-music.md
 │   ├── generate / gen  Submit a music generation task
 │   └── query           Query music task status and result
-├── ocr            Text recognition: local ONNX, DeepSeek, or online document parser (SoMark/OXR) →  docs/en/guide-ocr.md
+├── ocr            Text recognition: local ONNX, DeepSeek, PaddleOCR-VL async OCR, or online document parser (SoMark/OXR) →  docs/en/guide-ocr.md
 │   ├── init        Download OCR models
 │   └── scan        Recognize text in images / parse PDFs
 │                   --engine auto|pdf|ocr  PDF processing mode (default: auto)
 │                   --preview              Preview recognized text
-│                   --provider <name>      type: somark provider: layout, tables, formulas, reading order
+│                   --provider <name>      PaddleOCR-VL (async jobs, URL input) or SoMark (layout, tables, formulas)
 │                   --purpose text_recognition|rich_layout_recognition   DeepSeek OCR mode
 ├── background / bg AI background removal (RMBG 2.0 semantic segmentation, offline ONNX)  →  docs/en/guide-background.md
 ├── midjourney / mj                                                                  →  docs/en/guide-midjourney.md

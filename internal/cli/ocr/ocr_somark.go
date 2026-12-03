@@ -25,7 +25,7 @@ import (
 func scanWithSomark(cmd *cobra.Command, p *provider.EffectiveProvider, inputPath string) error {
 	warnIgnoredFlags(cmd)
 
-	payload, inject, err := somarkRequestBody()
+	payload, inject, err := readOCRRequestBody()
 	if err != nil {
 		return err
 	}
@@ -99,10 +99,10 @@ func scanWithSomark(cmd *cobra.Command, p *provider.EffectiveProvider, inputPath
 	return nil
 }
 
-// somarkRequestBody resolves the shared --json / --inject-json values into a
-// request body for /parse/sync. Neither flag reads stdin: the project
+// readOCRRequestBody resolves the shared --json / --inject-json values into a
+// request body for document APIs. Neither flag reads stdin: the project
 // convention is an inline JSON string or a file containing it.
-func somarkRequestBody() (json.RawMessage, json.RawMessage, error) {
+func readOCRRequestBody() (json.RawMessage, json.RawMessage, error) {
 	var payload json.RawMessage
 	if options.Shared.JSONInput != "" {
 		if options.Shared.JSONInput == "-" {

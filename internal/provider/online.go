@@ -20,6 +20,9 @@ func DescribeImage(p *EffectiveProvider, imagePath, prompt string) (string, erro
 	if IsDocumentProvider(p) {
 		return "", fmt.Errorf("%s only parses documents (OCR/markdown); it cannot describe images", p.Name)
 	}
+	if IsPaddleOCRProvider(p) {
+		return "", fmt.Errorf("%s only runs OCR/document parsing; it cannot describe images", p.Name)
+	}
 	return visionChat(p, imagePath, prompt)
 }
 
@@ -46,6 +49,19 @@ func OCRImage(p *EffectiveProvider, imagePath, customPrompt string) (string, err
 			return "", err
 		}
 		text := result.Text()
+		if text == "" {
+			text = "(no text detected)"
+		}
+		return text, nil
+	}
+	// PaddleOCR-VL is also a dedicated OCR endpoint; its optionalPayload and
+	// model are used as configured, and the prompt does not apply.
+	if IsPaddleOCRProvider(p) {
+		result, err := PaddleOCRScan(p, imagePath, p.Model, nil, nil, nil)
+		if err != nil {
+			return "", err
+		}
+		text := result.Markdown()
 		if text == "" {
 			text = "(no text detected)"
 		}

@@ -27,6 +27,7 @@ const (
 	ElevenLabs
 	Stability
 	Somark
+	PaddleOCR
 	DeepSeek
 	Tencent
 )
@@ -47,6 +48,7 @@ var names = map[Type]string{
 	ElevenLabs:   "ElevenLabs",
 	Stability:    "Stability AI",
 	Somark:       "SoMark",
+	PaddleOCR:    "PaddleOCR-VL",
 	DeepSeek:     "DeepSeek",
 	Tencent:      "Tencent TokenHub",
 }
@@ -143,6 +145,13 @@ var somarkDomains = []string{
 	"somark.ai",
 	"somark.cn",
 	"somark.tech",
+}
+
+// paddleocrDomains lists the hosted PaddleOCR-VL endpoint. It speaks an async
+// job protocol (submit → poll → JSONL), not OpenAI chat completions, so it must
+// never fall through to the vision path.
+var paddleocrDomains = []string{
+	"paddleocr.aistudio-app.com",
 }
 
 // ofoxDomains lists hosts where the OfoxAI aggregator serves its API.
@@ -317,6 +326,11 @@ func Detect(baseURL string) Type {
 			return Somark
 		}
 	}
+	for _, d := range paddleocrDomains {
+		if matchDomain(baseURL, d) {
+			return PaddleOCR
+		}
+	}
 	for _, d := range tencentDomains {
 		if matchDomain(baseURL, d) {
 			return Tencent
@@ -368,6 +382,9 @@ func IsTencent(baseURL string) bool { return Detect(baseURL) == Tencent }
 // IsSomark reports whether baseURL is a SoMark / OXR document-parse endpoint.
 // Those endpoints expose /parse/sync and reject OpenAI chat-completions calls.
 func IsSomark(baseURL string) bool { return Detect(baseURL) == Somark }
+
+// IsPaddleOCR reports whether baseURL is the hosted PaddleOCR-VL job API.
+func IsPaddleOCR(baseURL string) bool { return Detect(baseURL) == PaddleOCR }
 
 // IsGeminiDomain returns true if baseURL points to Google Gemini API,
 // including the OpenAI-compatible /openai endpoint variant.

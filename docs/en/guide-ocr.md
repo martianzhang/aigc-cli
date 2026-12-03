@@ -117,6 +117,58 @@ aigc-cli ocr scan invoice.png --provider deepseek -o -
 - Output is still `<name>.md` (page texts separated by a blank line); `-o -`
   prints to stdout.
 
+### PaddleOCR-VL (async jobs)
+
+Baidu AI Studio's PaddleOCR-VL uses an **async job** protocol: submit a file,
+poll the job, then download the JSONL result. The server returns layout-aware
+Markdown (headings, tables, formulas, reading order), which suits full PDFs and
+scanned documents.
+
+```yaml
+providers:
+  paddleocr:
+    type: paddleocr        # optional: paddleocr.aistudio-app.com is auto-detected
+    api_key: "your-aistudio-token"
+    base_url: "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs"
+
+defaults:
+  ocr:
+    provider: "paddleocr"
+```
+
+`base_url` may be the full `/api/v2/ocr/jobs` URL or just
+`https://paddleocr.aistudio-app.com`; when omitted the canonical job URL is used.
+
+```bash
+aigc-cli ocr scan report.pdf --provider paddleocr
+aigc-cli ocr scan https://example.com/report.pdf --provider paddleocr   # URL input
+aigc-cli ocr scan report.pdf --provider paddleocr --model PaddleOCR-VL-1.8
+aigc-cli ocr scan report.pdf --provider paddleocr -o -                  # stdout
+```
+
+- Default model: `PaddleOCR-VL-1.8`; override with `--model`,
+  `defaults.ocr.model`, or `providers.*.model`.
+- `--json` replaces the `optionalPayload` object wholesale and
+  `--inject-json` merges into it. Defaults match the official example:
+
+  ```json
+  {"useDocOrientationClassify":false,"useDocUnwarping":false,"useChartRecognition":false}
+  ```
+
+  ```bash
+  # enable chart recognition
+  aigc-cli ocr scan report.pdf --provider paddleocr \
+    --inject-json '{"useChartRecognition":true}'
+  ```
+
+- The CLI polls every 5 seconds for up to 30 minutes; `--timeout` caps the
+  total wait.
+- Output is `<name>.md`; images from `markdown.images` are downloaded into
+  `<name>.assets/` and rewritten to relative links. `-o -` keeps remote image
+  URLs and downloads nothing.
+- `--prompt` / `--ask` / `--pages` / `--engine` / `--lang` / `--spellcheck` /
+  `--purpose` have no effect (a warning is printed when explicitly set).
+
 ### Document parsing (SoMark / OXR)
 
 For PDFs and full pages you want **layout, tables, formulas and reading

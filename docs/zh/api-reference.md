@@ -252,7 +252,37 @@ defaults:
 
 ---
 
-## 5.7 腾讯云 TokenHub（Hy-World 全景）
+## 5.7 PaddleOCR-VL（异步 OCR）
+
+PaddleOCR-VL 走**异步任务**协议：提交文件 → 轮询任务 → 下载 JSONL。它不是 OpenAI 兼容接口；`type: paddleocr` 或 `paddleocr.aistudio-app.com` 域名会被识别并自动路由。
+
+| 端点 | 用途 | 请求 | 响应 |
+|---|---|---|---|
+| `POST /api/v2/ocr/jobs` | 提交 OCR 任务 | 本地文件 multipart：`file` + `model` + `optionalPayload`（JSON 字符串）；URL 模式 JSON：`fileUrl` + `model` + `optionalPayload`（对象） | `data.jobId` |
+| `GET /api/v2/ocr/jobs/{jobId}` | 轮询状态 | — | `data.state`（pending/running/done/failed）、`extractProgress`、`resultUrl.jsonUrl`、`errorMsg` |
+| `GET {jsonUrl}` | 下载结果 | — | JSONL，每行 `result.layoutParsingResults[]`，含 `markdown.text` / `markdown.images` |
+
+- 鉴权：`Authorization: Bearer <token>`。
+- 默认模型 `PaddleOCR-VL-1.8`；可用 `--model` / `providers.*.model` 覆盖。
+- `optionalPayload` 默认：`{"useDocOrientationClassify":false,"useDocUnwarping":false,"useChartRecognition":false}`。命令行通过统一的 `--json`（整体替换）和 `--inject-json`（增量合并）传入。
+- 提交后每 5 秒轮询一次，默认最多等待 30 分钟；`--timeout` 可改总等待时间。
+
+```yaml
+providers:
+  paddleocr:
+    type: paddleocr        # 可省略：paddleocr.aistudio-app.com 会自动识别
+    api_key: "your-aistudio-token"
+    base_url: "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs"
+
+defaults:
+  ocr: { provider: paddleocr }
+```
+
+> 代码实现：`internal/provider/paddleocr.go`（`PaddleOCRScan` / `PaddleOCRJobEndpoint`）；路由判定 `provider.IsPaddleOCRProvider`；图片本地化在 `internal/cli/ocr/ocr_paddleocr.go`。
+
+---
+
+## 5.8 腾讯云 TokenHub（Hy-World 全景）
 
 Tencent Cloud TokenHub 的 Hy-World 模型走**原生同步接口**，不是 OpenAI 兼容协议。`*.tencentcloudmaas.com` 域名或 `type: tencent` 会被识别为 Tencent TokenHub。
 
@@ -290,6 +320,7 @@ APIMart:    域名包含 apimart.ai / apib.ai / aiuxu.com / aishuch.com
 OpenRouter: 域名包含 openrouter.ai
 OpenLux:    域名包含 openlux.ai
 Somark:     域名包含 somark.ai / somark.cn / somark.tech（走 POST /parse/sync 文档解析，不是 chat）
+PaddleOCR:  域名包含 paddleocr.aistudio-app.com（异步 job：提交 → 轮询 → JSONL，不是 chat）
 DeepSeek:   域名包含 api.deepseek.com（chat 走 OpenAI 兼容；OCR/ASR/TTS 走 /v1/tools/*）
 Tencent:    域名包含 tencentcloudmaas.com（TokenHub 原生 Hy-World 全景接口，不走 /images/generations）
 MiMo:       域名包含 xiaomimimo.com / mimo.mi.com（chat 用量报告 web_search_usage）
