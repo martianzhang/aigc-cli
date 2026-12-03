@@ -16,6 +16,11 @@ import (
 
 // runPrintConfig prints the effective configuration with inline annotations.
 func runPrintConfig(cmd *cobra.Command) {
+	// --print-config is an inspection path like `config get/list`, so it also
+	// migrates plaintext secrets before rendering. Best-effort: the printed
+	// values are masked regardless.
+	encryptPlaintextConfigSecrets()
+
 	cfg, cfgErr := config.Load(shared.CfgFile)
 	if cfgErr != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", cfgErr)
@@ -165,7 +170,4 @@ func runPrintConfig(cmd *cobra.Command) {
 			fmt.Println(n)
 		}
 	}
-
-	// --print-config only reads and masks values; it must not create a master
-	// secret or rewrite the config as a side effect.
 }

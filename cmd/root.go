@@ -222,12 +222,11 @@ Guides: docs/zh/ (中文) and docs/en/ (English) are authoritative. Run
 		knowledge.SetFetchTimeout(requestTimeout)
 		mcpcli.SetInitTimeout(requestTimeout)
 
-		// The master secret is created lazily by secret.Load (see the hook in
-		// init), so commands that never touch encrypted data do not pay a
-		// keyring round-trip. Config read/list still migrate plaintext secrets
-		// proactively; `config set` encrypts its value on write.
-		if topLevelCommand(cmd) == "config" && cmd.Name() != "set" {
-			_ = ensureMasterSecret()
+		// Migrate plaintext secrets on every command. The scan is cheap and the
+		// master secret stays lazy: secret.Load only creates/hits the keyring
+		// when a value actually needs encrypting. `config set` encrypts on
+		// write, so it skips the extra scan.
+		if topLevelCommand(cmd) != "config" || cmd.Name() != "set" {
 			encryptPlaintextConfigSecrets()
 		}
 		return nil

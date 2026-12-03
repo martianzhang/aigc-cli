@@ -131,9 +131,11 @@ func TestConfigSetAPIKeyRequiresForce(t *testing.T) {
 	}
 }
 
-func TestPrintConfigDoesNotRewriteConfig(t *testing.T) {
+func TestPrintConfigEncryptsPlaintextSecrets(t *testing.T) {
 	path := writeCmdConfig(t, configTestFixture)
-	before := readConfigFile(t, path)
+	t.Setenv(secret.EnvVar, "test-master-key")
+	secret.Reset()
+	t.Cleanup(secret.Reset)
 
 	prev := shared.CfgFile
 	shared.CfgFile = path
@@ -141,10 +143,23 @@ func TestPrintConfigDoesNotRewriteConfig(t *testing.T) {
 
 	runPrintConfig(newConfigCmd())
 
-	// --print-config is read-only: masking happens on an in-memory copy and
-	// secrets are not encrypted as a side effect.
-	if got := readConfigFile(t, path); got != before {
-		t.Errorf("--print-config rewrote the config file:\n%s", got)
+	// --print-config is an inspection path: it migrates plaintext secrets to
+	// enc:v1: while keeping everything else untouched.
+	got := readConfigFile(t, path)
+	if strings.Contains(got, "sk-1234567890abcd") || strings.Contains(got, "sk-provider-secret-1234") {
+		t.Errorf("plaintext secrets survived --print-config:\n%s", got)
+	}
+	if strings.Count(got, secret.EncryptedPrefix) != 2 {
+		t.Errorf("want 2 encrypted secrets:\n%s", got)
+	}
+	if !strings.Contains(got, "base_url: https://api.example.com/v1") {
+		t.Errorf("non-secret value changed:\n%s", got)
+	}
+
+	// A second inspection run is idempotent and must not rewrite the file.
+	runPrintConfig(newConfigCmd())
+	if again := readConfigFile(t, path); again != got {
+		t.Errorf("second --print-config rewrote an already encrypted config:\n%s", again)
 	}
 }
 
