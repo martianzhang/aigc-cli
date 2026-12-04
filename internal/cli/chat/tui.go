@@ -40,6 +40,21 @@ type streamChunk struct {
 	text string
 }
 
+// reasoningChunk is sent for each streaming reasoning delta from a thinking
+// model. It is displayed in a separate "Thinking:" block and never mixed into
+// the assistant answer or the conversation history.
+type reasoningChunk struct {
+	turn uint64
+	text string
+}
+
+// reasoningDone is sent when the reasoning phase ends (the answer starts or the
+// stream closes). The trace is moved into the transcript so later answer
+// chunks no longer re-render it.
+type reasoningDone struct {
+	turn uint64
+}
+
 // logMsg is sent for status/log output during tool execution (e.g. config info).
 type logMsg struct {
 	turn uint64
@@ -183,6 +198,11 @@ type chatModel struct {
 	// turn. Flushed into messages[] when the turn finishes.
 	streamBuf *strings.Builder
 
+	// reasoningBuf accumulates the current turn's thinking trace. It is shown
+	// live in a dim block and flushed into messages[] at the same boundaries as
+	// streamBuf, but never added to history.
+	reasoningBuf *strings.Builder
+
 	// msgCache caches the rendered messages (without streaming) so we don't
 	// re-render all messages on every streamChunk.
 	msgCache string
@@ -291,8 +311,11 @@ type chatStyles struct {
 	statusBar     lipgloss.Style
 	userMsg       lipgloss.Style
 	asstMsg       lipgloss.Style
+	thinkMsg      lipgloss.Style
+	thinkBody     lipgloss.Style
 	userBlock     lipgloss.Style
 	asstBlock     lipgloss.Style
+	thinkBlock    lipgloss.Style
 	sysMsg        lipgloss.Style
 	toolMsg       lipgloss.Style
 	toolArg       lipgloss.Style

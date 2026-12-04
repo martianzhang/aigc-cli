@@ -52,6 +52,11 @@ func defaultChatStyles() chatStyles {
 			Bold(true),
 		asstMsg: lipgloss.NewStyle().
 			Foreground(asstCol),
+		thinkMsg: lipgloss.NewStyle().
+			Foreground(subtle).
+			Italic(true),
+		thinkBody: lipgloss.NewStyle().
+			Foreground(subtle),
 		// Whole message blocks carry the left bar, so the highlight runs the
 		// full height of the message and multi-line bodies stay aligned.
 		userBlock: lipgloss.NewStyle().
@@ -61,6 +66,10 @@ func defaultChatStyles() chatStyles {
 		asstBlock: lipgloss.NewStyle().
 			Border(lipgloss.Border{Left: "┃"}, false, false, false, true).
 			BorderForeground(asstCol).
+			PaddingLeft(1),
+		thinkBlock: lipgloss.NewStyle().
+			Border(lipgloss.Border{Left: "┃"}, false, false, false, true).
+			BorderForeground(subtle).
 			PaddingLeft(1),
 		sysMsg: lipgloss.NewStyle().
 			Foreground(subtle).
@@ -123,30 +132,31 @@ func newChatModel(c *client.Client, tools []types.ToolDefinition, maxIt int, mdl
 	workDir, _ := os.Getwd()
 
 	return &chatModel{
-		state:       tuiIdle,
-		client:      c,
-		agentTools:  tools,
-		maxIters:    maxIt,
-		model:       mdl,
-		workDir:     workDir,
-		cmd:         cobraCmd,
-		verbose:     verb,
-		temperature: temp,
-		maxTokens:   maxTok,
-		contextSize: ctxSize,
-		input:       ti,
-		inputRows:   1,
-		spinner:     s,
-		messages:    []message{{role: "system", content: welcomeMsg}},
-		completions: completions,
-		cycleIdx:    -1,
-		histIdx:     -1,
-		streamBuf:   &strings.Builder{},
-		mu:          &sync.Mutex{},
-		system:      sys, // store original for /clear; date hint in history separately
-		ctx:         ctx,
-		cancel:      cancel,
-		styles:      defaultChatStyles(),
+		state:        tuiIdle,
+		client:       c,
+		agentTools:   tools,
+		maxIters:     maxIt,
+		model:        mdl,
+		workDir:      workDir,
+		cmd:          cobraCmd,
+		verbose:      verb,
+		temperature:  temp,
+		maxTokens:    maxTok,
+		contextSize:  ctxSize,
+		input:        ti,
+		inputRows:    1,
+		spinner:      s,
+		messages:     []message{{role: "system", content: welcomeMsg}},
+		completions:  completions,
+		cycleIdx:     -1,
+		histIdx:      -1,
+		streamBuf:    &strings.Builder{},
+		reasoningBuf: &strings.Builder{},
+		mu:           &sync.Mutex{},
+		system:       sys, // store original for /clear; date hint in history separately
+		ctx:          ctx,
+		cancel:       cancel,
+		styles:       defaultChatStyles(),
 	}
 }
 

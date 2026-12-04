@@ -34,6 +34,7 @@ func (m *chatModel) cancelTurn() (tea.Model, tea.Cmd) {
 	// chunk or agentDone, and those must not touch the next turn's state.
 	m.turnID++
 
+	m.flushReasoning()
 	partial := strings.TrimRight(m.streamBuf.String(), " \t\r\n")
 	m.streamBuf.Reset()
 	if partial != "" {

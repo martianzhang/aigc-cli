@@ -623,6 +623,11 @@ type ChatMessage struct {
 	// server-side (OpenAI url_citation, OpenRouter web plugin, MiMo web_search).
 	// They are response-only: MarshalJSON never emits them on a request.
 	Annotations []ChatAnnotation `json:"annotations,omitempty"`
+	// Reasoning is a thinking model's reasoning trace. Ollama returns it in
+	// message.reasoning; DeepSeek/OpenRouter use reasoning_content. It is
+	// response-only: MarshalJSON never emits it on a request, so the trace is
+	// shown to the user but not fed back into the conversation.
+	Reasoning string `json:"reasoning,omitempty"`
 	// Images are multimodal attachments. They are never serialized as a field
 	// (json:"-"): MarshalJSON folds them into Content as OpenAI-style
 	// content parts when any are present.
@@ -641,6 +646,26 @@ type ChatAnnotation struct {
 	PublishTime string `json:"publish_time,omitempty"`
 	Summary     string `json:"summary,omitempty"`
 	LogoURL     string `json:"logo_url,omitempty"`
+}
+
+// UnmarshalJSON accepts both Ollama's `reasoning` and the `reasoning_content`
+// spelling used by DeepSeek/OpenRouter, normalizing both into Reasoning.
+func (m *ChatMessage) UnmarshalJSON(data []byte) error {
+	type wire ChatMessage
+	var w wire
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	*m = ChatMessage(w)
+	if m.Reasoning == "" {
+		var alt struct {
+			ReasoningContent string `json:"reasoning_content"`
+		}
+		if err := json.Unmarshal(data, &alt); err == nil {
+			m.Reasoning = alt.ReasoningContent
+		}
+	}
+	return nil
 }
 
 // MarshalJSON emits the OpenAI-compatible wire shape. With no images the output
@@ -702,6 +727,10 @@ type ChatRequest struct {
 	// accumulated silently and returned in the full response (no terminal output).
 	// CLI sets this to os.Stdout; MCP and other callers leave it nil.
 	OutputWriter io.Writer `json:"-" yaml:"-"`
+	// ReasoningWriter receives a thinking model's reasoning trace while it
+	// streams. The CLI sends it to stderr (or the TUI thinking block) so a long
+	// thinking phase is visible instead of looking like a hung request.
+	ReasoningWriter io.Writer `json:"-" yaml:"-"`
 	// RawJSON is a verbatim --json body; when set it overrides MarshalJSON so
 	// provider-specific parameters reach the API unmodelled.
 	RawJSON json.RawMessage `json:"-" yaml:"-"`
@@ -754,10 +783,15 @@ type ChatStreamChoice struct {
 
 // ChatStreamDelta represents the delta content in a streaming chunk.
 type ChatStreamDelta struct {
-	Role        string                    `json:"role,omitempty"`
-	Content     string                    `json:"content,omitempty"`
-	ToolCalls   []ChatStreamDeltaToolCall `json:"tool_calls,omitempty"`
-	Annotations []ChatAnnotation          `json:"annotations,omitempty"`
+	Role    string `json:"role,omitempty"`
+	Content string `json:"content,omitempty"`
+	// Reasoning is Ollama's streaming thinking field; ReasoningContent is the
+	// equivalent used by DeepSeek and OpenRouter. Either is displayed live but
+	// never treated as answer content.
+	Reasoning        string                    `json:"reasoning,omitempty"`
+	ReasoningContent string                    `json:"reasoning_content,omitempty"`
+	ToolCalls        []ChatStreamDeltaToolCall `json:"tool_calls,omitempty"`
+	Annotations      []ChatAnnotation          `json:"annotations,omitempty"`
 }
 
 // ChatUsage represents token usage statistics.

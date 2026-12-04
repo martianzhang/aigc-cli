@@ -87,15 +87,27 @@ func (m *chatModel) renderMessages() string {
 // renderMessagesWithStream returns cached messages plus any in-progress
 // streaming content — much faster than re-rendering all messages on every chunk.
 func (m *chatModel) renderMessagesWithStream() string {
-	body := strings.TrimSpace(m.streamBuf.String())
-	if body == "" {
+	var previews []string
+	if trace := strings.TrimSpace(m.reasoningBuf.String()); trace != "" {
+		preview, _ := m.renderMessageBlock(
+			m.styles.thinkBlock,
+			m.styles.thinkMsg.Render("Thinking:"),
+			m.styles.thinkBody.Render(trace),
+		)
+		previews = append(previews, preview)
+	}
+	if body := strings.TrimSpace(m.streamBuf.String()); body != "" {
+		// Reformatting markdown on every token would be far too slow, so the
+		// live preview keeps the raw text. It still goes through the same
+		// message block, though, so the label, the left bar and the indentation
+		// do not jump when the turn finishes.
+		preview, _ := m.renderMessageBlock(m.styles.asstBlock, m.styles.asstMsg.Render("Assistant:"), body)
+		previews = append(previews, preview)
+	}
+	if len(previews) == 0 {
 		return m.msgCache
 	}
-	// Reformatting markdown on every token would be far too slow, so the live
-	// preview keeps the raw text. It still goes through the same message block,
-	// though, so the label, the left bar and the indentation do not jump when
-	// the turn finishes.
-	preview, _ := m.renderMessageBlock(m.styles.asstBlock, m.styles.asstMsg.Render("Assistant:"), body)
+	preview := strings.Join(previews, "\n")
 	if m.msgCache == "" {
 		return preview
 	}
@@ -114,6 +126,12 @@ func (m *chatModel) renderOneMessage(msg message) (string, []string) {
 		return m.renderMessageBlock(m.styles.userBlock, m.styles.userMsg.Render("You:"), msg.content)
 	case "assistant":
 		return m.renderMessageBlock(m.styles.asstBlock, m.styles.asstMsg.Render("Assistant:"), m.renderMarkdown(msg.content))
+	case "thinking":
+		return m.renderMessageBlock(
+			m.styles.thinkBlock,
+			m.styles.thinkMsg.Render("Thinking:"),
+			m.styles.thinkBody.Render(msg.content),
+		)
 	case "system":
 		return hardLineBreaks(m.styles.sysMsg.Render(strings.TrimRight(msg.content, "\n")))
 	case "sources":

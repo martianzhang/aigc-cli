@@ -47,7 +47,9 @@ func runChatTUI(cmd *cobra.Command) error {
 	defer func() { _ = mcpMgr.Close() }()
 
 	rt := newToolRuntime(chatCfg, mcpMgr)
-	agentTools := rt.RequestTools()
+	// Display/completion sees every tool, even ones on-demand mode has not
+	// activated yet; requests still use RequestTools.
+	agentTools := rt.AllTools()
 
 	sess, created, err := openChatSession(chatCfg)
 	if err != nil {
@@ -111,7 +113,7 @@ func runChatTUI(cmd *cobra.Command) error {
 	tuiModel.sessionDirPath = sessionDir(chatCfg)
 	tuiModel.toolOutputMax = sessionToolOutputMax(chatCfg)
 	tuiModel.compactSettings = settings
-	tuiModel.toolsTokens = agent.EstimateToolDefinitions(agentTools) + agent.EstimateRequestExtras(chatInjectRaw)
+	tuiModel.toolsTokens = agent.EstimateToolDefinitions(rt.RequestTools()) + agent.EstimateRequestExtras(chatInjectRaw)
 	tuiModel.contextTokens = agent.EstimateContext(history, nil, tuiModel.toolsTokens)
 	if resumed && sess != nil {
 		tuiModel.messages = append(tuiModel.messages, resumedNotice(sess, len(history)))

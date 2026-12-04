@@ -72,6 +72,12 @@ var (
 	chatSkillPaths []string
 	// chatNoSkills disables automatic .agents/skills discovery.
 	chatNoSkills bool
+	// chatToolsOnDemand is the --tools-on-demand value (default true). The
+	// companion set flag records whether the user passed it explicitly, so an
+	// explicit false can override config while an unset flag leaves config in
+	// control.
+	chatToolsOnDemand    bool
+	chatToolsOnDemandSet bool
 )
 
 // chatCmd represents the `aigc-cli chat` command.
@@ -266,6 +272,7 @@ func requireChatInput(messages []types.ChatMessage, interactive, noTUI bool) err
 // applyChatConfigDefaults fills flag variables from config when the flag
 // was not set on the CLI. Config priority: CLI flags > config defaults.
 func applyChatConfigDefaults(cmd *cobra.Command, cfg *types.ChatDefaults) {
+	chatToolsOnDemandSet = cmd != nil && cmd.Flags().Changed("tools-on-demand")
 	if cfg == nil {
 		return
 	}
@@ -343,6 +350,7 @@ func registerFlags(f *pflag.FlagSet) {
 	f.StringVar(&chatName, "name", "", "Session name (requires --save or --session; renames on resume)")
 	f.StringArrayVar(&chatSkillPaths, "skill", nil, "Load a skill file or directory (repeatable)")
 	f.BoolVar(&chatNoSkills, "no-skills", false, "Disable skills discovery and loading")
+	f.BoolVar(&chatToolsOnDemand, "tools-on-demand", true, "Load MCP tools on demand (search_tools/load_tools) to save context")
 }
 
 // Cmd returns the chat command.

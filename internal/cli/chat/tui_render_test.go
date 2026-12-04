@@ -126,6 +126,56 @@ func TestStreamPreviewUsesMessageBlock(t *testing.T) {
 	}
 }
 
+// TestReasoningChunkRendersThinkingBlock guards that a thinking model's trace
+// is visible while it streams, sits above the answer, and is flushed into the
+// transcript without entering history.
+func TestReasoningChunkRendersThinkingBlock(t *testing.T) {
+	m := newTestModel(t)
+	m.turnID = 5
+
+	updated, _ := m.Update(reasoningChunk{turn: 5, text: "第一步"})
+	m = updated.(*chatModel)
+
+	rendered := stripANSI(m.renderMessagesWithStream())
+	if !strings.Contains(rendered, "┃ Thinking:") || !strings.Contains(rendered, "第一步") {
+		t.Fatalf("reasoning preview missing thinking block:\n%s", rendered)
+	}
+	if strings.Contains(rendered, "Assistant:") {
+		t.Fatalf("reasoning-only preview should not show an answer block:\n%s", rendered)
+	}
+
+	updated, _ = m.Update(reasoningDone{turn: 5})
+	m = updated.(*chatModel)
+	if m.reasoningBuf.Len() != 0 {
+		t.Errorf("reasoning buffer = %q, want empty after reasoningDone", m.reasoningBuf.String())
+	}
+	if last := m.messages[len(m.messages)-1]; last.role != "thinking" {
+		t.Fatalf("reasoningDone did not move the trace into the transcript: %+v", last)
+	}
+
+	updated, _ = m.Update(streamChunk{turn: 5, text: "答案"})
+	m = updated.(*chatModel)
+	rendered = stripANSI(m.renderMessagesWithStream())
+	thinkAt := strings.Index(rendered, "Thinking:")
+	asstAt := strings.Index(rendered, "Assistant:")
+	if thinkAt < 0 || asstAt < 0 || thinkAt > asstAt {
+		t.Fatalf("thinking block must precede the answer:\n%s", rendered)
+	}
+
+	updated, _ = m.Update(agentDone{turn: 5, history: []types.ChatMessage{{Role: "assistant", Content: "答案"}}})
+	m = updated.(*chatModel)
+	if m.reasoningBuf.Len() != 0 {
+		t.Errorf("reasoning buffer = %q, want empty after the turn", m.reasoningBuf.String())
+	}
+	n := len(m.messages)
+	if n < 2 || m.messages[n-2].role != "thinking" || m.messages[n-2].content != "第一步" {
+		t.Fatalf("transcript did not keep the thinking block: %+v", m.messages)
+	}
+	if m.messages[n-1].role != "assistant" || m.messages[n-1].content != "答案" {
+		t.Errorf("last message = %+v, want the assistant answer", m.messages[n-1])
+	}
+}
+
 // TestRenderMessageBlockEmptyBody guards that an empty reply (or one that was
 // only whitespace) renders just the label, without a stray blank row.
 func TestRenderMessageBlockEmptyBody(t *testing.T) {

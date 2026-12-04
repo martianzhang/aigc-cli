@@ -34,10 +34,49 @@ func newToolRuntime(cfg *types.ChatDefaults, mcp *mcpcli.Manager) *toolRuntime {
 		mcpTools:  filterTools(mcp.Tools(), cfg),
 		activated: map[string]bool{},
 	}
-	if cfg != nil {
-		rt.onDemand = cfg.ToolsOnDemand
+	// On-demand is the default: MCP schemas can easily dominate a small local
+	// model's window. Config can opt out, and an explicit --tools-on-demand
+	// value wins over config.
+	rt.onDemand = true
+	if cfg != nil && cfg.ToolsOnDemand != nil {
+		rt.onDemand = *cfg.ToolsOnDemand
+	}
+	if chatToolsOnDemandSet {
+		rt.onDemand = chatToolsOnDemand
 	}
 	return rt
+}
+
+// AllTools returns every available tool, including MCP tools that on-demand
+// mode has not activated yet. It is used for /tools, tab completion and direct
+// /toolname calls; requests still use RequestTools.
+func (rt *toolRuntime) AllTools() []types.ToolDefinition {
+	if rt == nil {
+		return nil
+	}
+	out := make([]types.ToolDefinition, 0, len(rt.base)+len(rt.mcpTools))
+	seen := make(map[string]bool, len(rt.base)+len(rt.mcpTools))
+	for _, t := range rt.base {
+		out = append(out, t)
+		seen[t.Function.Name] = true
+	}
+	for _, t := range rt.mcpTools {
+		if seen[t.Function.Name] {
+			continue
+		}
+		seen[t.Function.Name] = true
+		out = append(out, t)
+	}
+	return out
+}
+
+// EnableOnDemand switches MCP tools to the on-demand meta-tools. The agent loop
+// calls it when the full tool schemas alone cannot fit the model's context
+// window, so a small-window local model still gets a working request.
+func (rt *toolRuntime) EnableOnDemand() {
+	if rt != nil {
+		rt.onDemand = true
+	}
 }
 
 // RequestTools returns the tool definitions to send for the current turn.

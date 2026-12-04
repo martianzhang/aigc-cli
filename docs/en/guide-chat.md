@@ -62,6 +62,7 @@ The REPL supports:
 - Multi-turn conversation
 - Tool calling (built-in primitives + tools from configured MCP servers)
 - Streaming output
+- Thinking-model traces: while a model streams reasoning (Ollama's `reasoning`, DeepSeek/OpenRouter's `reasoning_content`), it appears live in a dim `Thinking:` block above the answer. The trace is shown but never added to the conversation history. Non-interactive runs write it to stderr with a `[thinking]` prefix, so stdout stays clean for pipes
 - Command history
 - Scroll the conversation with PgUp/PgDn or the mouse wheel
 - **Drag with the left mouse button to select transcript rows and copy them**: on release the selected text is written to the clipboard with the `┃` frame and trailing padding stripped, and display-only line wrapping is rejoined, so multi-line copies paste cleanly. Hold `Shift` (or `Option`/`⌥` on iTerm2) to use the terminal's own selection instead; `/copy` copies the last assistant response verbatim
@@ -403,17 +404,25 @@ mcp:
 - Connections open at startup and close on exit; `/tools` lists every tool, including MCP-provided ones. The list shows only each tool's **first line** — MCP descriptions run 13–24 lines (including an `Examples:` block), and inlining them wholesale broke the alignment. Use `/tools <name>` for the full text.
 - Image/audio tool results are surfaced to the model as **local file paths** (no inlined media); generated files are already on disk, so the model reports their locations.
 
-### On-demand tool loading (optional)
+### On-demand tool loading (default)
 
-By default every tool from every connected MCP server is sent with each request (its schema stays in context). When you have many tools and context is tight, enable on-demand loading:
+MCP tools load on demand by default: a request carries only the **primitives** plus two meta-tools. The model calls `search_tools` (keyword → tool names + one-line descriptions) to find what it needs, then `load_tools` to enable them — the full schemas enter context on **subsequent** turns. Primitives are always available and unaffected. This keeps small local windows from being overwhelmed by large MCP schemas up front.
+
+To keep every MCP schema resident (direct calls, but context cost on every request), opt out explicitly:
 
 ```yaml
 defaults:
   chat:
-    tools_on_demand: true
+    tools_on_demand: false
 ```
 
-With it on, a request carries only the **primitives** plus two meta-tools: the model calls `search_tools` (keyword → tool names + one-line descriptions) to find what it needs, then `load_tools` to enable them — the full schemas enter context on **subsequent** turns. Primitives are always available and unaffected.
+Or for one run:
+
+```bash
+aigc-cli chat --tools-on-demand=false ...
+```
+
+`/tools` still lists every MCP tool (including ones not loaded yet) and notes the on-demand state.
 
 ### Tool confirmation (TUI)
 
@@ -501,6 +510,7 @@ aigc-cli --interactive --yes
 | `--name` | Set the session name; renames on resume (requires `--save` or `--session`) | — |
 | `--skill <path>` | Add a skill file or directory (repeatable; `.md` or directory; overrides a discovered skill with the same name) | — |
 | `--no-skills` | Disable all skill discovery and loading (including `--skill` and `skills.paths`) | `false` |
+| `--tools-on-demand` | Load MCP tools on demand (`search_tools`/`load_tools`); use `--tools-on-demand=false` to keep every schema resident | `true` |
 | `--search-provider` | Vendor name for the `web_search`/`web_fetch` primitives (`duckduckgo`/`firecrawl`/`brave`/`doubao`/`deepseek`/`exa`/`wsa`/`pixabay`/`pexels`); overrides `defaults.search.provider` | — |
 
 ### Context Management
@@ -520,6 +530,7 @@ context tokens > window − max(reserve_tokens, max_output + 1024)
 - `/model` and `/provider` re-resolve the window for the new selection and reset the usage anchor; an explicit window from the previous model is not carried over blindly. `/model default` lets the API/provider choose a model; `/provider default` restores the CLI/config provider. `/context` shows the active provider, model and threshold.
 - `/context` shows token usage, threshold, breakdown, usage anchor, and the last compaction. The status bar also shows `ctx N%` with up to two decimals (for example `ctx 0.86%`); tiny non-zero values render as `<0.01%`.
 - Disable auto-compaction with `--no-auto-compact` or `defaults.chat.auto_compact: false`.
+- **Small local windows** (for example Ollama's default `num_ctx=8192`): set `--context-size` to the server's actual window. MCP tools load on demand by default, so their schemas are not resident; if you explicitly set `tools_on_demand: false`, add `--tools-on-demand` back. Otherwise the system prompt plus MCP tools can exceed the window by themselves, leaving auto-compaction nothing to trim.
 
 ```yaml
 defaults:

@@ -184,6 +184,9 @@ func (m *chatModel) showTools(name string) {
 	for _, t := range m.agentTools {
 		fmt.Fprintf(&b, "  /%-20s  %s\n", t.Function.Name, collapsedSummary(t.Function.Description, 90))
 	}
+	if m.rt != nil && m.rt.onDemand {
+		b.WriteString("\nMCP tools load on demand; the model uses search_tools/load_tools.\n")
+	}
 	b.WriteString("\nUsage: /<tool_name> <json_args>")
 	b.WriteString("\nFull description: /tools <tool_name>")
 	m.messages = append(m.messages, message{role: "system", content: b.String()})

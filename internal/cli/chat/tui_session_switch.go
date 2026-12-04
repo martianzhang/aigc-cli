@@ -408,6 +408,7 @@ func (m *chatModel) applySessionState(target *session.Session) {
 	m.messages = []message{{role: "system", content: sessionDivider(target)}}
 	m.messages = append(m.messages, resumedChatMessages(history)...)
 	m.streamBuf.Reset()
+	m.reasoningBuf.Reset()
 	m.err = nil
 	m.pending = nil
 	m.pendingSwitch = nil

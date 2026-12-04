@@ -69,8 +69,12 @@ func runAgentLoopWithSession(ctx context.Context, c *client.Client, rt *toolRunt
 			opts := compactionOptions(settings, anchor, toolsTokens, sess, options.Shared.Model, "threshold", false, cliutil.Stderr())
 			res, cerr := agent.AutoCompact(ctx, c, *history, opts)
 			if cerr != nil {
-				cooldown = 3
-				fmt.Fprintf(cliutil.Stderr(), "[auto-compact] failed: %v\r\n", cerr)
+				if t, tok, ok := switchToolsOnDemand(rt, cerr, toolsTokens, cliutil.Stderr()); ok {
+					tools, toolsTokens = t, tok
+				} else {
+					cooldown = 3
+					fmt.Fprintf(cliutil.Stderr(), "[auto-compact] failed: %v\r\n", cerr)
+				}
 			} else if res != nil {
 				*history = res.History
 				anchor = nil
@@ -96,6 +100,9 @@ func runAgentLoopWithSession(ctx context.Context, c *client.Client, rt *toolRunt
 				Stream:       !chatNoStream,
 				OutputWriter: cliutil.Stdout(),
 				InjectJSON:   chatInjectRaw,
+			}
+			if req.Stream {
+				req.ReasoningWriter = newReasoningWriter()
 			}
 			if len(tools) > 0 {
 				req.Tools = tools
@@ -161,6 +168,12 @@ func runAgentLoopWithSession(ctx context.Context, c *client.Client, rt *toolRunt
 			break
 		}
 		choice := result.Choices[0]
+
+		// Non-streaming responses carry the complete reasoning trace; streaming
+		// already showed it live through ReasoningWriter.
+		if chatNoStream {
+			printReasoning(result)
+		}
 
 		// Check for tool calls
 		if choice.FinishReason == "tool_calls" && len(choice.Message.ToolCalls) > 0 {

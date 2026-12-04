@@ -142,8 +142,13 @@ aigc-cli chat -v
 $ aigc-cli chat
 ```
 
-在 TUI 中输入消息后，AI 回复将流式逐 token 实时显示。工具调用时，状态栏会显示
+在 TUI 中输入消息后，AI 回复将流式逐 token 实时显示。思考型模型（如 Ollama 的
+`reasoning`、DeepSeek/OpenRouter 的 `reasoning_content`）的推理过程会实时显示在上方一个
+灰色的 `Thinking:` 区块中，不会混入回复，也不会写入对话历史。工具调用时，状态栏会显示
 spinner 和进度信息。
+
+非交互模式（`--message` / 管道 / `--no-tui`）下，推理过程输出到 **stderr** 并带
+`[thinking]` 前缀；stdout 只保留最终回复，方便管道和脚本直接消费。
 
 `-v` 模式下每轮结束后额外显示耗时、token 和费用（输出到 stderr，不影响对话内容）：
 
@@ -285,7 +290,7 @@ aigc-cli chat --message "生成一段日落海滩的视频"
   └─ 文本回复 → 输出给用户
 ```
 
-- 回复采用**流式输出**，文字逐 token 实时显示
+- 回复采用**流式输出**，文字逐 token 实时显示；思考型模型的推理过程单独显示，不混入正文
 - 每次用户消息，LLM 最多连续调 100 次工具，可通过 `defaults.chat.max_iterations` 配置；达到上限时会提示 “Reached maximum iterations”，发新消息即可继续
 - 工具执行时读取 `defaults.image` / `defaults.video` 作为 LLM 没指定参数时的兜底
 - 每个工具执行后显示耗时和结果摘要（如 `[tool] done in 3.2s: Successfully generated 1 image(s)`）
@@ -541,17 +546,25 @@ mcp:
 - 连接在启动时建立、退出时关闭；`/tools` 会列出所有可用工具（含 MCP 来源的）。列表只显示每个工具的**首行摘要**——MCP 工具的描述往往有十几到二十几行（含 `Examples:`），全量贴进列表会破坏对齐；用 `/tools <名称>` 看完整说明。
 - 工具返回的图片/音频以**本地文件路径**呈现给模型（不内联图像）；生成的媒体已落盘，模型据此告知用户文件位置。
 
-### 工具按需加载（可选）
+### 工具按需加载（默认开启）
 
-默认情况下，所有已连接 MCP 服务器的工具都会随每次请求一起发送（schema 常驻上下文）。工具很多、上下文吃紧时，可开启按需加载：
+MCP 工具默认按需加载：请求里只发送**原语**加两个元工具；模型先用 `search_tools`（按关键词返回工具名 + 一行简介）找到需要的工具，再调用 `load_tools` 加载——被加载工具的完整 schema 才会在**后续轮次**进入上下文。原语始终可用，不受影响。这样小窗口本地模型不会一上来就被大量 MCP 工具 schema 撑爆。
+
+如果希望所有 MCP 工具 schema 常驻（模型可直接调用，但每次请求都占用上下文），显式关闭：
 
 ```yaml
 defaults:
   chat:
-    tools_on_demand: true
+    tools_on_demand: false
 ```
 
-开启后，请求里只发送**原语**加两个元工具；模型先用 `search_tools`（按关键词返回工具名 + 一行简介）找到需要的工具，再调用 `load_tools` 加载——被加载工具的完整 schema 才会在**后续轮次**进入上下文。原语始终可用，不受影响。
+或只在本次运行关闭：
+
+```bash
+aigc-cli chat --tools-on-demand=false ...
+```
+
+`/tools` 仍会列出全部 MCP 工具（包括尚未加载的），并提示按需加载状态。
 
 ### 工具执行确认（TUI）
 
@@ -623,7 +636,7 @@ aigc-cli --interactive --yes
 | `defaults.chat.tools` | 允许的工具白名单（glob 模式），空或 `["*"]` = 全部允许 |
 | `defaults.chat.disable_tools` | 禁用的工具黑名单（glob 模式），覆盖 `tools` |
 | `defaults.chat.allow_tool_override` | `true`=LLM参数优先，`false`=配置强制覆盖LLM（默认`false`，省钱） |
-| `defaults.chat.tools_on_demand` | `true`=MCP 工具按需加载（`search_tools`/`load_tools`），降低上下文占用（默认 `false`） |
+| `defaults.chat.tools_on_demand` | MCP 工具按需加载（`search_tools`/`load_tools`），降低上下文占用（默认 `true`；`false`=全量 schema 常驻） |
 | `defaults.chat.read_deny` | `read` 原语的拒绝正则列表（匹配文件路径或文件名）；空 = 全部放行 |
 | `defaults.chat.confirm_tools` | TUI 中执行前需确认的工具正则列表（匹配 `"<tool> <target>"`）；缺省 = `^bash\b` / `^write\b` / `^edit\b`，显式 `[]` = 全部关闭 |
 | `defaults.chat.save` | `true` = 每次 chat 自动保存为 JSONL 会话（默认 `false`） |
@@ -716,6 +729,7 @@ aigc-cli chat --message "Hello"
 | `--name` | 设置会话名；恢复时是改名（需配合 `--save` 或 `--session`） |
 | `--skill <path>` | 追加技能文件或目录（可重复；支持 `.md` 或目录，同名覆盖自动发现） |
 | `--no-skills` | 完全关闭技能发现与加载（包括 `--skill` 与 `skills.paths`） |
+| `--tools-on-demand` | MCP 工具按需加载（`search_tools`/`load_tools`）；默认 `true`，用 `--tools-on-demand=false` 关闭并让全量 schema 常驻 | `true` |
 | `--search-provider` | `web_search`/`web_fetch` 原语使用的第三方厂商名（`duckduckgo`/`firecrawl`/`brave`/`doubao`/`deepseek`/`exa`/`wsa`/`pixabay`/`pexels`），覆盖 `defaults.search.provider` |
 | `--verbose`, `-v` | 显示 token 消耗、费用和耗时统计（全局 flag） |
 
@@ -867,6 +881,7 @@ aigc-cli chat --zdr --message "你好"
 - `/model` 无参数时会列出当前 provider 的 `/models` 目录（带 context window），`/model <provider> <model>` 可以一步切换 provider 和模型；`/provider` 无参数时列出 `providers.<name>` 配置。切换后会按新模型重新解析窗口并重置 usage 锚点；上一个模型的显式窗口不会盲目沿用。`/context` 可随时确认当前 provider、model 和阈值。
 - `/context` 查看当前 token 占用、阈值、分类明细、usage 锚点和上次压缩收益；状态栏同时显示 `ctx N%`，百分比最多保留两位小数（如 `ctx 0.86%`），极小的非零值显示为 `<0.01%`。
 - 关闭自动压缩用 `--no-auto-compact` 或 `defaults.chat.auto_compact: false`。
+- **小窗口本地模型**（例如 Ollama 默认 `num_ctx=8192`）：把 `--context-size` 设为服务端实际窗口。MCP 工具默认按需加载，避免大量 schema 常驻；如果显式设了 `tools_on_demand: false`，可以加回 `--tools-on-demand`。否则「系统提示词 + MCP 工具」本身就可能超过窗口，自动压缩也没有可压缩的历史。
 
 ```yaml
 defaults:

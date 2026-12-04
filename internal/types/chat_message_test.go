@@ -78,6 +78,37 @@ func TestChatMessageMarshalJSON_withImage(t *testing.T) {
 	}
 }
 
+// TestChatMessageReasoningResponseOnly guards that a thinking model's trace is
+// parsed from responses but never serialized back into a request.
+func TestChatMessageReasoningResponseOnly(t *testing.T) {
+	var msg ChatMessage
+	if err := json.Unmarshal([]byte(`{"role":"assistant","content":"hi","reasoning":"why"}`), &msg); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if msg.Reasoning != "why" {
+		t.Errorf("Reasoning = %q, want %q", msg.Reasoning, "why")
+	}
+
+	var alias ChatMessage
+	if err := json.Unmarshal([]byte(`{"role":"assistant","content":"hi","reasoning_content":"step"}`), &alias); err != nil {
+		t.Fatalf("unmarshal reasoning_content: %v", err)
+	}
+	if alias.Reasoning != "step" {
+		t.Errorf("Reasoning from reasoning_content = %q, want %q", alias.Reasoning, "step")
+	}
+
+	got, err := json.Marshal(ChatMessage{Role: "assistant", Content: "hi", Reasoning: "why"})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(got), "reasoning") {
+		t.Errorf("request body leaks reasoning: %s", got)
+	}
+	if string(got) != `{"role":"assistant","content":"hi"}` {
+		t.Errorf("body = %s, want the plain assistant form", got)
+	}
+}
+
 func TestAnthropicMessageMarshalJSON(t *testing.T) {
 	// Text-only keeps the plain-string form used before images existed.
 	got, err := json.Marshal(AnthropicMessage{Role: "user", Content: "hi"})

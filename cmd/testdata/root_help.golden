@@ -143,6 +143,7 @@ Flags:
   -s, --system string            System prompt to set AI behavior
   -t, --temperature float        Sampling temperature (0-2)
       --timeout int              HTTP request timeout in seconds; also caps async task polling (overrides config timeout / defaults.<cmd>.timeout)
+      --tools-on-demand          Load MCP tools on demand (search_tools/load_tools) to save context (default true)
   -v, --verbose                  verbose debug output
   -y, --yes                      Auto-approve confirm-gated tools in both TUI and non-interactive mode
       --zdr                      request zero data retention where supported (OpenRouter chat/music)

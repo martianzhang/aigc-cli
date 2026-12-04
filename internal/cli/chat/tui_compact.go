@@ -98,6 +98,7 @@ func (m *chatModel) startUserTurn(display, expanded string, images []types.ChatI
 	m.state = tuiProcessing
 	m.busy = true
 	m.streamBuf.Reset()
+	m.reasoningBuf.Reset()
 	m.err = nil
 
 	// Each turn gets a fresh cancellable context so Esc can stop the HTTP

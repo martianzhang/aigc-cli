@@ -263,7 +263,7 @@ func toolNames(tools []types.ToolDefinition) map[string]bool {
 	return names
 }
 
-func TestToolRuntime_includesMCPByDefault(t *testing.T) {
+func TestToolRuntime_includesPrimitivesByDefault(t *testing.T) {
 	prev := options.Shared.Cfg
 	options.Shared.Cfg = nil
 	t.Cleanup(func() { options.Shared.Cfg = prev })
@@ -356,12 +356,44 @@ func TestWebToolNamesArePrimitives(t *testing.T) {
 	}
 }
 
+func TestToolRuntime_toolsOnDemandPrecedence(t *testing.T) {
+	prevFlag, prevSet := chatToolsOnDemand, chatToolsOnDemandSet
+	t.Cleanup(func() { chatToolsOnDemand, chatToolsOnDemandSet = prevFlag, prevSet })
+	chatToolsOnDemand, chatToolsOnDemandSet = true, false
+
+	if !newToolRuntime(nil, nil).onDemand {
+		t.Fatal("on-demand should be the default")
+	}
+
+	off := false
+	if newToolRuntime(&types.ChatDefaults{ToolsOnDemand: &off}, nil).onDemand {
+		t.Fatal("config tools_on_demand=false should disable on-demand")
+	}
+
+	// An explicit flag wins over config in both directions.
+	chatToolsOnDemand, chatToolsOnDemandSet = true, true
+	if !newToolRuntime(&types.ChatDefaults{ToolsOnDemand: &off}, nil).onDemand {
+		t.Fatal("--tools-on-demand=true should override config false")
+	}
+	on := true
+	chatToolsOnDemand = false
+	if newToolRuntime(&types.ChatDefaults{ToolsOnDemand: &on}, nil).onDemand {
+		t.Fatal("--tools-on-demand=false should override config true")
+	}
+}
+
 func TestToolRuntime_onDemandHidesMCPUntilLoaded(t *testing.T) {
 	prev := options.Shared.Cfg
 	options.Shared.Cfg = nil
-	t.Cleanup(func() { options.Shared.Cfg = prev })
+	prevSet := chatToolsOnDemandSet
+	chatToolsOnDemandSet = false
+	t.Cleanup(func() {
+		options.Shared.Cfg = prev
+		chatToolsOnDemandSet = prevSet
+	})
 
-	rt := newToolRuntime(&types.ChatDefaults{ToolsOnDemand: true}, nil)
+	on := true
+	rt := newToolRuntime(&types.ChatDefaults{ToolsOnDemand: &on}, nil)
 	// Inject a fake MCP tool directly (no server needed).
 	rt.mcpTools = []types.ToolDefinition{{
 		Type: "function",
@@ -374,6 +406,9 @@ func TestToolRuntime_onDemandHidesMCPUntilLoaded(t *testing.T) {
 	names := toolNames(rt.RequestTools())
 	if names["generate_image"] {
 		t.Fatal("MCP tool should be hidden before load_tools")
+	}
+	if !toolNames(rt.AllTools())["generate_image"] {
+		t.Error("AllTools should include an unloaded MCP tool for /tools and completion")
 	}
 	if !names[searchToolsName] || !names[loadToolsName] {
 		t.Fatal("meta-tools should be exposed in on-demand mode")

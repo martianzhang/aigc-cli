@@ -224,6 +224,9 @@ func sendChatRequest(_ *cobra.Command, req *types.ChatRequest) error {
 
 	c := client.NewFromProvider(p)
 	req.OutputWriter = cliutil.Stdout()
+	if req.Stream {
+		req.ReasoningWriter = newReasoningWriter()
+	}
 
 	start := time.Now()
 	result, err := c.ChatCompletion(req)
@@ -234,6 +237,7 @@ func sendChatRequest(_ *cobra.Command, req *types.ChatRequest) error {
 
 	// Non-streaming: print result (streaming already written to OutputWriter)
 	if !req.Stream && result != nil && len(result.Choices) > 0 {
+		printReasoning(result)
 		ui.Println(result.Choices[0].Message.Content)
 	}
 

@@ -57,8 +57,12 @@ func (m *chatModel) runTUIAgentLoop(ctx context.Context, turn uint64) {
 			opts := compactionOptions(m.compactSettings, anchor, toolsTokens, m.sess, m.model, "threshold", false, lw)
 			res, cerr := agent.AutoCompact(ctx, turnClient, localHistory, opts)
 			if cerr != nil {
-				cooldown = 3
-				fmt.Fprintf(lw, "[auto-compact] failed: %v\r\n", cerr)
+				if t, tok, ok := switchToolsOnDemand(m.rt, cerr, toolsTokens, lw); ok {
+					tools, toolsTokens = t, tok
+				} else {
+					cooldown = 3
+					fmt.Fprintf(lw, "[auto-compact] failed: %v\r\n", cerr)
+				}
 			} else if res != nil {
 				localHistory = res.History
 				anchor = nil
@@ -96,12 +100,16 @@ func (m *chatModel) runTUIAgentLoop(ctx context.Context, turn uint64) {
 			// progWriter sends content to the assistant message area.
 			pw := &progWriter{prog: prog, turn: turn}
 			req.OutputWriter = pw
+			// A separate writer renders the reasoning trace in its own block.
+			rw := &progWriter{prog: prog, turn: turn, reasoning: true}
+			req.ReasoningWriter = rw
 
 			// Redirect cliutil.Stderr() so tool-execution config output goes to
 			// the TUI as logMsg rather than raw stderr.
 			restoreStderr := cliutil.SetStderr(&logWriter{prog: prog, turn: turn})
 			result, err = turnClient.ChatCompletion(req)
 			pw.Flush()
+			rw.Flush()
 			restoreStderr()
 			if err == nil {
 				break
@@ -337,8 +345,9 @@ func (m *chatModel) appendSkippedToolCalls(history []types.ChatMessage, rest []t
 // Deltas are coalesced for a few dozen milliseconds: one tea.Msg per SSE token
 // makes the TUI re-render (and copy the transcript) thousands of times.
 type progWriter struct {
-	prog *tea.Program
-	turn uint64
+	prog      *tea.Program
+	turn      uint64
+	reasoning bool // send reasoningChunk instead of streamChunk
 
 	mu    sync.Mutex
 	buf   strings.Builder
@@ -379,7 +388,25 @@ func (w *progWriter) flush() {
 	}
 	w.mu.Unlock()
 	if text != "" && w.prog != nil {
-		w.prog.Send(streamChunk{turn: w.turn, text: text})
+		if w.reasoning {
+			w.prog.Send(reasoningChunk{turn: w.turn, text: text})
+		} else {
+			w.prog.Send(streamChunk{turn: w.turn, text: text})
+		}
+	}
+}
+
+// EndReasoning flushes buffered reasoning before the final answer starts, so
+// the thinking block and the assistant block arrive in the right order. The
+// done message moves the trace into the transcript, keeping later answer
+// chunks cheap to render.
+func (w *progWriter) EndReasoning() {
+	if !w.reasoning {
+		return
+	}
+	w.Flush()
+	if w.prog != nil {
+		w.prog.Send(reasoningDone{turn: w.turn})
 	}
 }
 

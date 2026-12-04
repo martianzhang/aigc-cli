@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/martianzhang/aigc-cli/internal/agent"
 	"github.com/martianzhang/aigc-cli/internal/types"
 )
 
@@ -103,6 +104,28 @@ func (m *chatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if atBottom {
 			m.viewport.GotoBottom()
 		}
+		return m, nil
+
+	// ---- streaming reasoning (thinking models) ---------------------------
+	case reasoningChunk:
+		if msg.turn != m.turnID {
+			return m, nil // late chunk from an interrupted turn
+		}
+		m.reasoningBuf.WriteString(strings.ReplaceAll(msg.text, "\r", ""))
+		rendered := m.renderMessagesWithStream()
+		atBottom := m.viewport.AtBottom()
+		m.viewport.SetContent(rendered)
+		if atBottom {
+			m.viewport.GotoBottom()
+		}
+		return m, nil
+
+	case reasoningDone:
+		if msg.turn != m.turnID {
+			return m, nil
+		}
+		m.flushReasoning()
+		m.refreshViewport()
 		return m, nil
 
 	// ---- log messages (stderr redirect from tool execution) --------------
@@ -230,6 +253,11 @@ func (m *chatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.contextTokens > 0 {
 			m.contextTokens = msg.contextTokens
 		}
+		// The agent loop may have switched MCP tools to on-demand to fit a small
+		// window; refresh the breakdown used by /context.
+		if m.rt != nil {
+			m.toolsTokens = agent.EstimateToolDefinitions(m.rt.RequestTools()) + agent.EstimateRequestExtras(chatInjectRaw)
+		}
 		if msg.lastCompaction != nil {
 			m.lastCompaction = msg.lastCompaction
 		}
@@ -343,6 +371,7 @@ func (m *chatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.streamBuf.Reset()
+		m.reasoningBuf.Reset()
 		m.err = nil
 		m.pending = nil
 		m.usageAnchor = nil
@@ -379,11 +408,23 @@ func (m *chatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // narration that preceded a tool call above that tool's card instead of merging
 // all iterations' text into one message at the end of the turn.
 func (m *chatModel) flushStream() {
+	m.flushReasoning()
 	content := strings.TrimSpace(strings.ReplaceAll(m.streamBuf.String(), "\r", ""))
 	if content != "" {
 		m.messages = append(m.messages, message{role: "assistant", content: content})
 	}
 	m.streamBuf.Reset()
+}
+
+// flushReasoning moves the current thinking trace into the transcript. It runs
+// before flushStream so reasoning always appears above the answer or tool card
+// that follows it, and the trace never enters the conversation history.
+func (m *chatModel) flushReasoning() {
+	trace := strings.TrimSpace(strings.ReplaceAll(m.reasoningBuf.String(), "\r", ""))
+	if trace != "" {
+		m.messages = append(m.messages, message{role: "thinking", content: trace})
+	}
+	m.reasoningBuf.Reset()
 }
 
 // normalizeLogText cleans up stderr captured from tool execution before it is

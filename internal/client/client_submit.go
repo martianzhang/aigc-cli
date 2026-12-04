@@ -121,7 +121,7 @@ func (c *Client) ChatCompletion(req *types.ChatRequest) (*types.ChatResponse, er
 		if w == nil {
 			w = io.Discard // safe fallback; callers should always set OutputWriter
 		}
-		return handleSSE(resp, w)
+		return handleSSE(resp, w, req.ReasoningWriter)
 	}
 
 	// Non-streaming — but some providers (e.g. APIMart.ai) always return SSE format
@@ -138,7 +138,7 @@ func (c *Client) ChatCompletion(req *types.ChatRequest) (*types.ChatResponse, er
 			Body:       io.NopCloser(bytes.NewReader(respBody)),
 			StatusCode: http.StatusOK,
 		}
-		return handleSSE(fakeResp, io.Discard)
+		return handleSSE(fakeResp, io.Discard, nil)
 	}
 
 	var result types.ChatResponse
@@ -176,9 +176,14 @@ func truncate(b []byte, n int) string {
 	return string(b[:n]) + "..."
 }
 
+// reasoningEnder is implemented by reasoning writers that need to close their
+// visual block (for example, print a trailing newline) when the trace ends.
+type reasoningEnder interface{ EndReasoning() }
+
 // handleSSE parses SSE stream and writes tokens progressively to w.
-// Supports text content and tool_calls delta accumulation.
-func handleSSE(resp *http.Response, w io.Writer) (*types.ChatResponse, error) {
+// Supports text content, reasoning traces and tool_calls delta accumulation.
+// rw, when non-nil, receives the model's reasoning trace as it arrives.
+func handleSSE(resp *http.Response, w, rw io.Writer) (*types.ChatResponse, error) {
 	defer resp.Body.Close()
 	scanner := bufio.NewScanner(resp.Body)
 	// Increase buffer for long lines
@@ -195,6 +200,25 @@ func handleSSE(resp *http.Response, w io.Writer) (*types.ChatResponse, error) {
 	// Citations (provider-side web search) may be repeated across chunks, so
 	// deduplicate by URL+title while accumulating.
 	var annotations []types.ChatAnnotation
+
+	// reasoningSeen tracks an open reasoning trace so the writer can close its
+	// visual block (newline in the CLI, flush in the TUI) before answer content.
+	reasoningSeen := false
+	endReasoning := func() {
+		if !reasoningSeen {
+			return
+		}
+		reasoningSeen = false
+		if rw == nil {
+			return
+		}
+		if e, ok := rw.(reasoningEnder); ok {
+			e.EndReasoning()
+			return
+		}
+		fmt.Fprintln(rw)
+	}
+	defer endReasoning()
 
 	var roleSkipped bool
 	for scanner.Scan() {
@@ -222,8 +246,9 @@ func handleSSE(resp *http.Response, w io.Writer) (*types.ChatResponse, error) {
 			if !roleSkipped && choice.Delta.Role != "" {
 				roleSkipped = true
 				full.Choices[0].Message.Role = choice.Delta.Role
-				// If this chunk has neither content nor tool_calls, skip
-				if choice.Delta.Content == "" && len(choice.Delta.ToolCalls) == 0 {
+				// If this chunk has neither content, reasoning nor tool_calls, skip
+				if choice.Delta.Content == "" && choice.Delta.Reasoning == "" &&
+					choice.Delta.ReasoningContent == "" && len(choice.Delta.ToolCalls) == 0 {
 					continue
 				}
 			}
@@ -257,9 +282,24 @@ func handleSSE(resp *http.Response, w io.Writer) (*types.ChatResponse, error) {
 				annotations = appendAnnotationUnique(annotations, a)
 			}
 
+			// Reasoning trace (Ollama: reasoning, DeepSeek/OpenRouter:
+			// reasoning_content). Shown live but never mixed into content.
+			reasoning := choice.Delta.Reasoning
+			if reasoning == "" {
+				reasoning = choice.Delta.ReasoningContent
+			}
+			if reasoning != "" {
+				full.Choices[0].Message.Reasoning += reasoning
+				reasoningSeen = true
+				if rw != nil {
+					fmt.Fprint(rw, reasoning)
+				}
+			}
+
 			// Write text content (only if no tool calls in this response)
 			content := choice.Delta.Content
 			if content != "" {
+				endReasoning()
 				fmt.Fprint(w, content)
 				// Sync the writer if it supports it (e.g., os.Stdout)
 				if s, ok := w.(interface{ Sync() error }); ok {
@@ -300,6 +340,7 @@ func handleSSE(resp *http.Response, w io.Writer) (*types.ChatResponse, error) {
 		full.Choices[0].Message.ToolCalls = tcs
 	}
 	full.Choices[0].Message.Annotations = annotations
+	endReasoning()
 
 	// Terminate the streamed line so the shell prompt starts on a fresh line —
 	// but only when the reply does not already end with one, otherwise every
