@@ -33,6 +33,71 @@ func CapToolOutput(s string) string {
 		cut, len(s))
 }
 
+// toolBudgetMarkerReserve leaves room for the truncation marker when a result
+// is capped by the model's remaining context budget.
+const toolBudgetMarkerReserve = 64
+
+// truncateToTokens returns the longest prefix of s whose estimated token count
+// does not exceed maxTokens, the token count of that prefix, and whether any
+// content was dropped.
+func truncateToTokens(s string, maxTokens int) (string, int, bool) {
+	if maxTokens < 0 {
+		return s, EstimateTokens(s), false
+	}
+	if maxTokens == 0 {
+		return "", 0, s != ""
+	}
+	ascii, wide := 0, 0
+	cut := 0
+	shown := 0
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if size <= 0 {
+			size = 1
+		}
+		if r < 0x80 {
+			ascii++
+		} else {
+			wide++
+		}
+		tokens := (ascii+3)/4 + wide
+		if tokens > maxTokens {
+			break
+		}
+		cut = i + size
+		shown = tokens
+		i += size
+	}
+	return s[:cut], shown, cut < len(s)
+}
+
+// CapToolOutputToBudget truncates a tool result to the model's remaining
+// context budget (estimated tokens). A negative maxTokens means the window is
+// unknown: the old 1 MiB byte cap still applies. Zero means the budget is
+// exhausted. The bool reports whether content was dropped.
+func CapToolOutputToBudget(s string, maxTokens int) (string, bool) {
+	if maxTokens < 0 {
+		return CapToolOutput(s), len(s) > MaxToolOutputBytes
+	}
+	if maxTokens == 0 {
+		return "[tool output omitted: context budget exhausted; compact the conversation or use a narrower request]", true
+	}
+	if EstimateTokens(s) <= maxTokens {
+		return s, false
+	}
+	contentBudget := maxTokens - toolBudgetMarkerReserve
+	if contentBudget < 0 {
+		contentBudget = 0
+	}
+	prefix, shown, truncated := truncateToTokens(s, contentBudget)
+	if !truncated {
+		return s, false
+	}
+	return prefix + fmt.Sprintf(
+		"\n\n[truncated: ~%d of ~%d tokens shown; context budget %d. Use a narrower request or read with offset.]",
+		shown, EstimateTokens(s), maxTokens), true
+}
+
 // cappedOutput is an io.Writer that keeps at most limit bytes while counting
 // everything written. It lets a shell command stream into a fixed-size buffer
 // instead of accumulating its full stdout/stderr in memory.

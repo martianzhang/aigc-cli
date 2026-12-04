@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -69,7 +70,19 @@ func runAgentLoopWithSession(ctx context.Context, c *client.Client, rt *toolRunt
 			opts := compactionOptions(settings, anchor, toolsTokens, sess, options.Shared.Model, "threshold", false, cliutil.Stderr())
 			res, cerr := agent.AutoCompact(ctx, c, *history, opts)
 			if cerr != nil {
-				if t, tok, ok := switchToolsOnDemand(rt, cerr, toolsTokens, cliutil.Stderr()); ok {
+				if errors.Is(cerr, agent.ErrNoReduction) {
+					if er, trimmed, ok := emergencyCompact(*history, settings, toolsTokens, options.Shared.Model, "no-reduction"); ok {
+						*history = trimmed
+						anchor = nil
+						if err := persistCompaction(sess, er, options.Shared.Model); err != nil {
+							return err
+						}
+						fmt.Fprintf(cliutil.Stderr(), "[auto-compact] summary did not reduce context; trimmed locally (%d -> %d)\r\n", er.TokensBefore, er.Tokens)
+					} else {
+						cooldown = 3
+						fmt.Fprintf(cliutil.Stderr(), "[auto-compact] failed: %v\r\n", cerr)
+					}
+				} else if t, tok, ok := switchToolsOnDemand(rt, cerr, toolsTokens, cliutil.Stderr()); ok {
 					tools, toolsTokens = t, tok
 				} else {
 					cooldown = 3
@@ -184,7 +197,46 @@ func runAgentLoopWithSession(ctx context.Context, c *client.Client, rt *toolRunt
 				}
 			}
 
-			for _, tc := range choice.Message.ToolCalls {
+			for i, tc := range choice.Message.ToolCalls {
+				budget := remainingContextTokens(*history, anchor, toolsTokens, settings)
+				if budget.Known && budget.Tokens < minToolBudgetTokens {
+					// Preserve the current tool-call batch and summarize the
+					// older history in memory so the turn can continue.
+					batchStart := len(*history) - i - 1
+					if batchStart < 0 {
+						batchStart = 0
+					}
+					base := (*history)[:batchStart]
+					batch := (*history)[batchStart:]
+					fmt.Fprintf(cliutil.Stderr(), "[context] compacting to make room for the next tool result...\r\n")
+					if newBase, _, ok := compactForBudget(ctx, c, base, settings, toolsTokens, options.Shared.Model, sess, cliutil.Stderr()); ok {
+						*history = append(append([]types.ChatMessage(nil), newBase...), batch...)
+						anchor = nil
+						budget = remainingContextTokens(*history, anchor, toolsTokens, settings)
+					}
+					if budget.Known && budget.Tokens < minToolBudgetTokens {
+						if trimmed, ok := shrinkSystemContext(*history); ok {
+							*history = trimmed
+							anchor = nil
+							budget = remainingContextTokens(*history, anchor, toolsTokens, settings)
+							fmt.Fprintf(cliutil.Stderr(), "[context] dropped project context to make room for the next tool result\r\n")
+						}
+					}
+				}
+				if budget.Known && budget.Tokens < minToolBudgetTokens {
+					notice := contextBudgetNotice
+					for _, rest := range choice.Message.ToolCalls[i:] {
+						msg := types.ChatMessage{Role: "tool", ToolCallID: rest.ID, Content: notice}
+						*history = append(*history, msg)
+						if sess != nil {
+							if err := sess.AppendMessage(msg, rest.Function.Name, toolOutputMax); err != nil {
+								return err
+							}
+						}
+					}
+					return fmt.Errorf("%s", notice)
+				}
+
 				fmt.Fprintf(cliutil.Stderr(), "[tool] %s:\r\n", tc.Function.Name)
 				printToolArgs(tc.Function.Arguments)
 
@@ -194,7 +246,7 @@ func runAgentLoopWithSession(ctx context.Context, c *client.Client, rt *toolRunt
 					fmt.Fprintf(cliutil.Stderr(), "[tool] blocked: requires confirmation (rerun with --yes)\r\n")
 				} else {
 					toolStart := time.Now()
-					toolResult = rt.Execute(ctx, c, tc)
+					toolResult = rt.Execute(ctx, c, tc, budget)
 					elapsed := time.Since(toolStart).Round(time.Millisecond)
 
 					resultSummary := summarizeToolResult(tc.Function.Name, toolResult)

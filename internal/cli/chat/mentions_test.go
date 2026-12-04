@@ -112,6 +112,35 @@ func TestExpandMentions(t *testing.T) {
 	}
 }
 
+func TestExpandMentionsBudget(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "big.txt")
+	if err := os.WriteFile(path, []byte(strings.Repeat("a", 1000)), 0o644); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+
+	gotText, images, warnings := expandMentionsBudget("@"+path, nil, 10)
+	if gotText != "@"+path || len(images) != 0 {
+		t.Errorf("budget-limited mention = %q, images=%d; want the untouched token", gotText, len(images))
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "context budget") {
+		t.Errorf("warnings = %v, want a context-budget warning", warnings)
+	}
+
+	gotText, _, warnings = expandMentionsBudget("@"+path, nil, 1000)
+	if !strings.Contains(gotText, "aaaa") || len(warnings) != 0 {
+		t.Errorf("enough-budget mention = %q, warnings=%v; want inline content", gotText, warnings)
+	}
+
+	gotText, _, warnings = expandMentionsBudget("@"+path, nil, 0)
+	if gotText != "@"+path {
+		t.Errorf("exhausted mention = %q, want the untouched token", gotText)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "exhausted") {
+		t.Errorf("warnings = %v, want an exhausted warning", warnings)
+	}
+}
+
 func TestExpandMentionsOversizeImage(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "big.png")

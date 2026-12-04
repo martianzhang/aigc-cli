@@ -139,6 +139,11 @@ type CompactOptions struct {
 	CustomInstructions string
 	Reason             string
 	Force              bool
+	// ForceIncludeRecent summarizes every message, including the latest tool
+	// result, instead of keeping a recent verbatim tail. The chat loop uses it
+	// when the turn is about to issue another tool call and the large result
+	// must be replaced by a summary to make room.
+	ForceIncludeRecent bool
 	Stderr             io.Writer
 	Retry              RetryPolicy
 
@@ -217,6 +222,11 @@ func Compact(ctx context.Context, c *client.Client, history []types.ChatMessage,
 	}
 
 	cut := findCutPoint(messages, s.KeepRecentTokens)
+	if opts.ForceIncludeRecent && len(messages) > 0 {
+		// The caller will re-append the active tool-call batch after this
+		// summary, so the recent tail can be fully summarized.
+		cut = cutPoint{firstKept: len(messages), keepLast: 0}
+	}
 	if cut.firstKept <= 0 && len(messages) > 1 && (opts.Force || before > s.Threshold()) {
 		// The provider usage anchor can disagree with the local estimate (for
 		// example after an image-heavy turn). If we know the request is over

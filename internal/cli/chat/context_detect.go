@@ -1,9 +1,14 @@
 package chat
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +66,10 @@ func detectModelContextWindow(providerName, model string) int {
 	if p == nil {
 		return 0
 	}
+	// Ollama exposes the runtime context on its native API, not /v1/models.
+	if p.Type == types.ProviderOllama {
+		return probeOllamaContextWindow(p.BaseURL, model, modelContextWindowProbeTimeout)
+	}
 	// /models with a context_length is an OpenAI-compatible convention.
 	// Skip native Anthropic/Gemini/local providers instead of waiting for a
 	// predictable 401/404.
@@ -70,6 +79,105 @@ func detectModelContextWindow(providerName, model string) int {
 		return 0
 	}
 	return probeModelContextWindow(client.NewFromProvider(p), model, modelContextWindowProbeTimeout)
+}
+
+// probeOllamaContextWindow reads the runtime context from Ollama's native API.
+// /api/ps reports the loaded model's context_length; /api/show's parameters
+// include num_ctx. Both are bounded and cached like the /models probe.
+func probeOllamaContextWindow(baseURL, model string, timeout time.Duration) int {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	base = strings.TrimSuffix(base, "/v1")
+	base = strings.TrimRight(base, "/")
+	if base == "" || strings.TrimSpace(model) == "" {
+		return 0
+	}
+	key := "ollama\x00" + base + "\x00" + model
+	if window, ok := loadModelContextCache(key); ok {
+		return window
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if window := ollamaRunningContext(ctx, base, model); window > 0 {
+		storeModelContextCache(key, window, modelContextWindowCacheTTL)
+		return window
+	}
+	if window := ollamaShowContext(ctx, base, model); window > 0 {
+		storeModelContextCache(key, window, modelContextWindowCacheTTL)
+		return window
+	}
+	storeModelContextCache(key, 0, modelContextWindowNegativeTTL)
+	return 0
+}
+
+func ollamaRunningContext(ctx context.Context, base, model string) int {
+	var resp struct {
+		Models []struct {
+			Name          string `json:"name"`
+			Model         string `json:"model"`
+			ContextLength int    `json:"context_length"`
+		} `json:"models"`
+	}
+	if err := ollamaRequest(ctx, http.MethodGet, base+"/api/ps", nil, &resp); err != nil {
+		return 0
+	}
+	for _, m := range resp.Models {
+		if m.ContextLength > 0 && (ollamaModelMatches(m.Name, model) || ollamaModelMatches(m.Model, model)) {
+			return m.ContextLength
+		}
+	}
+	return 0
+}
+
+func ollamaShowContext(ctx context.Context, base, model string) int {
+	body, err := json.Marshal(map[string]string{"model": model})
+	if err != nil {
+		return 0
+	}
+	var resp struct {
+		Parameters string `json:"parameters"`
+	}
+	if err := ollamaRequest(ctx, http.MethodPost, base+"/api/show", body, &resp); err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(resp.Parameters, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[0] == "num_ctx" {
+			if n, err := strconv.Atoi(fields[1]); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
+}
+
+func ollamaRequest(ctx context.Context, method, url string, body []byte, out any) error {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, reader)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("ollama %s: HTTP %d", url, resp.StatusCode)
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
+}
+
+func ollamaModelMatches(a, b string) bool {
+	a = strings.TrimSuffix(strings.TrimSpace(a), ":latest")
+	b = strings.TrimSuffix(strings.TrimSpace(b), ":latest")
+	return a != "" && a == b
 }
 
 // fetchModelList returns GET /models for one provider, cached in-process.

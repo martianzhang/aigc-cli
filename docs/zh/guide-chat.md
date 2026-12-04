@@ -303,7 +303,7 @@ Chat 只内置少量**原语**（命名对齐 pi coding agent）；生成 / 检�
 
 | 原语 | 默认 | 说明 |
 |---|---|---|
-| `read` | ✅ | 读取本地文本文件（支持 `offset`/`limit` 分页） |
+| `read` | ✅ | 读取本地文本文件（`offset`/`limit` 字节分页 + `max_lines` 行数上限；结果还会按上下文剩余预算截断） |
 | `grep` | ✅ | 按正则搜索文件内容 |
 | `find` | ✅ | 按文件名 / glob 递归查找 |
 | `ls` | ✅ | 列出目录条目（非递归） |
@@ -314,6 +314,10 @@ Chat 只内置少量**原语**（命名对齐 pi coding agent）；生成 / 检�
 | `fetch` | ⛔ | 内置抓取 URL：HTML 转 Markdown（正文提取，省 token），非 HTML 原样返回；免费、带 SSRF 防护 |
 | `web_search` | ⛔ | 经**第三方 API** 搜索（厂商由 `defaults.search.provider` 选择，可能计费），返回标题 + URL 列表 |
 | `web_fetch` | ⛔ | 经**第三方 API** 抓取（同一厂商，返回已格式化 Markdown，可能计费） |
+
+> **读取大文件**：`read` 默认返回 10KB / 2000 行，最大 100KB / 5000 行，并会按当前上下文**剩余预算**再次截断。被截断时结果会提示用 `offset` 续读；预算不足时不会硬塞。`@path` 内联和工具参数里的 `@file` 也受同一预算限制，超限文件不会被静默读入。
+>
+> **编辑大文件**：`edit` 需要完整读取文件做精确替换，单文件上限 16 MiB；超过时直接报错。
 
 **只读原语**（`read`/`grep`/`find`/`ls`）默认开启；**特权原语**（`write`/`edit`/`bash`/`search`/`fetch`/`web_search`/`web_fetch`）默认关闭，需在 `tools_enable` 中**显式列出**才启用——这是把写文件 / 执行命令 / 联网交给模型的安全闸门。
 
@@ -872,7 +876,7 @@ aigc-cli chat --zdr --message "你好"
 当前上下文 token > 窗口 − max(reserve_tokens, max_output + 1024)
 ```
 
-- 窗口优先取 `--context-size` / `defaults.chat.context_size`；未显式设置时按「会话显式值（仅同模型）→ 模型/Provider 覆盖 → 内置模型表 → provider `/models` 的 `context_length`」解析。内置表只覆盖 2026 主流大厂家族（窗口 ≥128K）；未命中内置表的模型会继续尝试 `/models`，仍未知时使用 `fallback_context_window`（默认 128000），保持自动压缩开启。老型号若仍命中家族前缀，会按家族默认值处理，可用 `--context-size` 或 `defaults.chat.context_size` 覆盖。`/models` 探测只在内置表不认识该模型时发生，2 秒超时，进程内缓存（正结果 1 小时、失败 5 分钟）；可用 `auto_detect_context_window: false` 关闭（默认开启）。
+- 窗口优先取 `--context-size` / `defaults.chat.context_size`；未显式设置时按「会话显式值（仅同模型）→ 模型/Provider 覆盖 → 内置模型表 → provider `/models` 的 `context_length`（Ollama 则读 `/api/ps` 的 `context_length` 或 `/api/show` 的 `num_ctx`）」解析。内置表只覆盖 2026 主流大厂家族（窗口 ≥128K）；未命中内置表的模型会继续尝试 `/models`，仍未知时使用 `fallback_context_window`（默认 128000），保持自动压缩开启。老型号若仍命中家族前缀，会按家族默认值处理，可用 `--context-size` 或 `defaults.chat.context_size` 覆盖。`/models` 探测只在内置表不认识该模型时发生，2 秒超时，进程内缓存（正结果 1 小时、失败 5 分钟）；可用 `auto_detect_context_window: false` 关闭（默认开启）。
 - 压缩只总结切点之前的消息，**保留最近 `keep_recent_tokens` 的原文**，不会把全部历史丢光。
 - 摘要使用固定结构（Goal / Progress / Key Decisions / Next Steps 等）；再次压缩时基于上一版摘要增量更新，并自动追加 read / modified 文件清单。
 - 摘要请求会把对话序列化成文本，工具结果截断到 `compact_tool_result_chars`（默认 2000 字符），图片只留占位，不会把 base64 再发一遍。
@@ -881,7 +885,9 @@ aigc-cli chat --zdr --message "你好"
 - `/model` 无参数时会列出当前 provider 的 `/models` 目录（带 context window），`/model <provider> <model>` 可以一步切换 provider 和模型；`/provider` 无参数时列出 `providers.<name>` 配置。切换后会按新模型重新解析窗口并重置 usage 锚点；上一个模型的显式窗口不会盲目沿用。`/context` 可随时确认当前 provider、model 和阈值。
 - `/context` 查看当前 token 占用、阈值、分类明细、usage 锚点和上次压缩收益；状态栏同时显示 `ctx N%`，百分比最多保留两位小数（如 `ctx 0.86%`），极小的非零值显示为 `<0.01%`。
 - 关闭自动压缩用 `--no-auto-compact` 或 `defaults.chat.auto_compact: false`。
-- **小窗口本地模型**（例如 Ollama 默认 `num_ctx=8192`）：把 `--context-size` 设为服务端实际窗口。MCP 工具默认按需加载，避免大量 schema 常驻；如果显式设了 `tools_on_demand: false`，可以加回 `--tools-on-demand`。否则「系统提示词 + MCP 工具」本身就可能超过窗口，自动压缩也没有可压缩的历史。
+- 工具结果、`read` 返回内容、`@path` 内联都按 `Threshold() − 当前估算 − 安全余量` 截断；预算不足时返回提示，而不是把请求撑爆。安全余量默认是窗口的 10%（256～2048 token），抵消本地 token 估算与厂商 tokenizer 的误差。
+- 预算仍然不足时，CLI 会先尝试压缩；如果摘要不能减少上下文，会在内存中临时丢弃 system prompt 里的 AGENTS.md / skills 目录（保留平台提示和 `--system` 文本），并在日志里提示。`/clear` 或新会话会恢复完整上下文。
+- **小窗口本地模型**（例如 Ollama 默认 `num_ctx=8192`）：CLI 会自动从 Ollama 的 `/api/ps`（`context_length`）或 `/api/show`（`num_ctx`）读取实际窗口；检测不到时再用 `--context-size` 指定。MCP 工具默认按需加载，避免大量 schema 常驻；如果显式设了 `tools_on_demand: false`，可以加回 `--tools-on-demand`。否则「系统提示词 + MCP 工具」本身就可能超过窗口，自动压缩也没有可压缩的历史。
 
 ```yaml
 defaults:

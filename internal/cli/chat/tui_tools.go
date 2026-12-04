@@ -65,6 +65,7 @@ func (m *chatModel) handleDirectToolCall(input string) (tea.Model, tea.Cmd) {
 				m.mu.Lock()
 				localHistory := make([]types.ChatMessage, len(m.history))
 				copy(localHistory, m.history)
+				anchor := m.usageAnchor
 				m.mu.Unlock()
 
 				// Synthesize an assistant tool_call message so the model
@@ -78,7 +79,9 @@ func (m *chatModel) handleDirectToolCall(input string) (tea.Model, tea.Cmd) {
 
 				// Redirect stderr during tool execution
 				restoreStderr := cliutil.SetStderr(&logWriter{prog: prog, turn: turn})
-				result := m.rt.Execute(ctx, turnClient, tc)
+				toolsTokens := agent.EstimateToolDefinitions(m.rt.RequestTools()) + agent.EstimateRequestExtras(chatInjectRaw)
+				budget := remainingContextTokens(localHistory, anchor, toolsTokens, m.compactSettings)
+				result := m.rt.Execute(ctx, turnClient, tc, budget)
 				restoreStderr()
 				summary := summarizeToolResult(cmdName, result)
 				prog.Send(toolDone{turn: turn, name: cmdName, summary: summary, content: result})

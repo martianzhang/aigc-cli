@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"unicode/utf8"
 
@@ -16,38 +15,69 @@ import (
 	"github.com/martianzhang/aigc-cli/internal/types"
 )
 
-func resolveFileRefs(argsJSON string) string {
+// resolveFileRefsBudget resolves @file references with a token budget shared across
+// every @file in the arguments. maxTokens < 0 keeps the legacy 1 MiB inline cap.
+func resolveFileRefsBudget(argsJSON string, maxTokens int) string {
 	var raw any
 	if err := json.Unmarshal([]byte(argsJSON), &raw); err != nil {
 		return argsJSON // not valid JSON, return as-is
 	}
-	resolved := resolveFileRef(raw)
+	r := &fileRefResolver{remaining: maxTokens}
+	resolved := r.resolve(raw)
 	data, _ := json.Marshal(resolved)
 	return string(data)
 }
 
-// resolveFileRef recursively walks a parsed JSON value and replaces any
-// string starting with "@" by reading the referenced file.
-func resolveFileRef(v any) any {
+type fileRefResolver struct {
+	remaining int // -1 = legacy 1 MiB cap
+}
+
+// resolve recursively walks a parsed JSON value and replaces any string
+// starting with "@" by reading the referenced file. Reads are capped so one
+// large file cannot exhaust the remaining context.
+func (r *fileRefResolver) resolve(v any) any {
 	switch val := v.(type) {
 	case string:
-		if strings.HasPrefix(val, "@") {
-			path := val[1:] // strip the @ prefix
-			content, err := os.ReadFile(path)
-			if err != nil {
-				return fmt.Sprintf("[Error: cannot read %s: %v]", path, err)
-			}
-			return string(content)
+		if !strings.HasPrefix(val, "@") {
+			return val
 		}
-		return val
+		path := val[1:] // strip the @ prefix
+		if r.remaining == 0 {
+			return fmt.Sprintf("[Error: cannot inline %s: context budget exhausted]", path)
+		}
+		maxBytes := maxInlineBytes
+		if r.remaining >= 0 {
+			maxBytes = r.remaining * 4
+			if maxBytes > maxInlineBytes {
+				maxBytes = maxInlineBytes
+			}
+		}
+		data, truncated, err := agent.ReadFileRawCapped(path, readDenyPatterns(), maxBytes)
+		if err != nil {
+			return fmt.Sprintf("[Error: cannot read %s: %v]", path, err)
+		}
+		if truncated {
+			return fmt.Sprintf("[Error: cannot inline %s: exceeds remaining context budget; use read with offset]", path)
+		}
+		tokens := agent.EstimateTokens(string(data))
+		if r.remaining >= 0 && tokens > r.remaining {
+			return fmt.Sprintf("[Error: cannot inline %s: exceeds remaining context budget; use read with offset]", path)
+		}
+		if r.remaining >= 0 {
+			r.remaining -= tokens
+			if r.remaining < 0 {
+				r.remaining = 0
+			}
+		}
+		return string(data)
 	case map[string]any:
 		for k, nested := range val {
-			val[k] = resolveFileRef(nested)
+			val[k] = r.resolve(nested)
 		}
 		return val
 	case []any:
 		for i, item := range val {
-			val[i] = resolveFileRef(item)
+			val[i] = r.resolve(item)
 		}
 		return val
 	default:
@@ -57,15 +87,18 @@ func resolveFileRef(v any) any {
 
 // executeToolCall executes a single built-in primitive tool call.
 func executeToolCall(c *client.Client, tc types.ToolCall) string {
-	return executeToolCallMCP(context.Background(), c, nil, tc)
+	return executeToolCallMCP(context.Background(), c, nil, tc, -1)
 }
 
 // executeToolCallMCP executes a tool call, preferring the built-in primitive
 // when the name is one, and otherwise a connected MCP server. The result is
 // capped before it reaches history or the model, so a chatty tool (or MCP
-// server) cannot blow up the next request.
-func executeToolCallMCP(ctx context.Context, c *client.Client, mcp *mcpcli.Manager, tc types.ToolCall) string {
-	return agent.CapToolOutput(executeToolCallMCPRaw(ctx, c, mcp, tc))
+// server) cannot blow up the next request. maxTokens is the remaining context
+// budget (-1 when the model window is unknown).
+func executeToolCallMCP(ctx context.Context, c *client.Client, mcp *mcpcli.Manager, tc types.ToolCall, maxTokens int) string {
+	raw := executeToolCallMCPRaw(ctx, c, mcp, tc, maxTokens)
+	capped, _ := agent.CapToolOutputToBudget(raw, maxTokens)
+	return capped
 }
 
 // executeToolCallMCPRaw dispatches the call without the result-size cap.
@@ -75,7 +108,7 @@ func executeToolCallMCP(ctx context.Context, c *client.Client, mcp *mcpcli.Manag
 // pairs with the name-dedup in toolRuntime.RequestTools, so a colliding MCP tool
 // is neither sent nor executed. mcp may be nil. ctx cancels long-running
 // primitives (bash, MCP calls) when the user interrupts a turn.
-func executeToolCallMCPRaw(ctx context.Context, _ *client.Client, mcp *mcpcli.Manager, tc types.ToolCall) string {
+func executeToolCallMCPRaw(ctx context.Context, _ *client.Client, mcp *mcpcli.Manager, tc types.ToolCall, maxTokens int) string {
 	if !agent.IsPrimitive(tc.Function.Name) && mcp.Has(tc.Function.Name) {
 		out, err := mcp.Call(ctx, tc.Function.Name, tc.Function.Arguments)
 		if err != nil {
@@ -88,7 +121,7 @@ func executeToolCallMCPRaw(ctx context.Context, _ *client.Client, mcp *mcpcli.Ma
 	// Skip read — it handles its own file access.
 	args := tc.Function.Arguments
 	if tc.Function.Name != "read" && strings.Contains(args, `"@`) {
-		resolved := resolveFileRefs(args)
+		resolved := resolveFileRefsBudget(args, maxTokens)
 		if resolved != args {
 			if options.Shared.Verbose {
 				fmt.Fprintf(cliutil.Stderr(), "\r\n[agent] resolved @file refs in %s\r\n", tc.Function.Name)
@@ -99,7 +132,7 @@ func executeToolCallMCPRaw(ctx context.Context, _ *client.Client, mcp *mcpcli.Ma
 
 	switch tc.Function.Name {
 	case "read":
-		return agent.ReadFileWithPolicy(args, readDenyPatterns())
+		return agent.ReadFileWithPolicyBudget(args, readDenyPatterns(), maxTokens)
 	case "write":
 		return agent.WriteFile(args)
 	case "edit":

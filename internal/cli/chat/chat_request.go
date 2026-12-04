@@ -44,7 +44,13 @@ func readStdinMessage() (string, error) {
 }
 
 // buildChatRequest constructs a ChatRequest from --json or individual flags.
-func buildChatRequest(cmd *cobra.Command) (*types.ChatRequest, error) {
+// The optional budget caps @file inlining; callers that do not pass one keep
+// the legacy byte cap.
+func buildChatRequest(cmd *cobra.Command, budgets ...contextBudget) (*types.ChatRequest, error) {
+	budget := contextBudget{}
+	if len(budgets) > 0 {
+		budget = budgets[0]
+	}
 	inject, err := service.ReadInjectJSON(chatInjectJSON)
 	if err != nil {
 		return nil, err
@@ -68,7 +74,7 @@ func buildChatRequest(cmd *cobra.Command) (*types.ChatRequest, error) {
 			set["model"] = options.Shared.Model
 		}
 		if cliutil.HasFlagChanged(cmd, "system") || messageFlagChanged(cmd) {
-			messages, err := flagMessages()
+			messages, err := flagMessages(budget)
 			if err != nil {
 				return nil, err
 			}
@@ -99,7 +105,7 @@ func buildChatRequest(cmd *cobra.Command) (*types.ChatRequest, error) {
 		return req, nil
 	}
 
-	messages, err := flagMessages()
+	messages, err := flagMessages(budget)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +124,7 @@ func buildChatRequest(cmd *cobra.Command) (*types.ChatRequest, error) {
 		return nil, err
 	}
 	if text != "" {
-		expanded, images, warnings := expandUserInput(text, readDenyPatterns())
+		expanded, images, warnings := expandUserInputBudget(text, readDenyPatterns(), budget.maxTokens())
 		for _, warning := range warnings {
 			fmt.Fprintf(cliutil.Stderr(), "⚠️  %s\n", warning)
 		}
@@ -181,7 +187,7 @@ func rejectJSONContentParts(data []byte) error {
 	return nil
 }
 
-func flagMessages() ([]types.ChatMessage, error) {
+func flagMessages(budget contextBudget) ([]types.ChatMessage, error) {
 	messages := make([]types.ChatMessage, 0, len(chatMessages)+1)
 	if chatSystem != "" {
 		messages = append(messages, types.ChatMessage{Role: "system", Content: chatSystem})
@@ -192,7 +198,7 @@ func flagMessages() ([]types.ChatMessage, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to read message file: %w", err)
 		}
-		expanded, images, warnings := expandUserInput(text, deny)
+		expanded, images, warnings := expandUserInputBudget(text, deny, budget.maxTokens())
 		for _, warning := range warnings {
 			fmt.Fprintf(cliutil.Stderr(), "⚠️  %s\n", warning)
 		}

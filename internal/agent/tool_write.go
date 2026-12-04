@@ -33,6 +33,10 @@ func WriteFile(argsJSON string) string {
 	return fmt.Sprintf("Wrote %d bytes to %s", len(args.Content), args.Filepath)
 }
 
+// maxEditFileBytes bounds the file edit may load. Exact replacement needs the
+// whole file, so this is a memory/robustness cap rather than a context budget.
+const maxEditFileBytes = 16 << 20
+
 // EditFile replaces an exact, unique occurrence of old_string with new_string.
 // Privileged primitive (requires explicit tools_enable opt-in).
 func EditFile(argsJSON string) string {
@@ -51,6 +55,16 @@ func EditFile(argsJSON string) string {
 		return "Error: old_string is required"
 	}
 
+	info, err := os.Stat(args.Filepath)
+	if err != nil {
+		return fmt.Sprintf("Error: cannot read %s: %v", args.Filepath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Sprintf("Error: cannot edit %s: not a regular file", args.Filepath)
+	}
+	if info.Size() > maxEditFileBytes {
+		return fmt.Sprintf("Error: cannot edit %s: file is %d bytes, limit is %d MiB", args.Filepath, info.Size(), maxEditFileBytes>>20)
+	}
 	data, err := os.ReadFile(args.Filepath)
 	if err != nil {
 		return fmt.Sprintf("Error: cannot read %s: %v", args.Filepath, err)

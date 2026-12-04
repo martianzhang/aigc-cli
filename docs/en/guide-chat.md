@@ -174,7 +174,7 @@ Chat ships a small set of **primitives** (names aligned with pi coding agent). D
 
 | Primitive | Default | Description |
 |---|---|---|
-| `read` | ✅ | Read a local text file (paginated via offset/limit) |
+| `read` | ✅ | Read a local text file (`offset`/`limit` byte pagination plus `max_lines`; the result is also capped by the remaining context budget) |
 | `grep` | ✅ | Regex search file contents |
 | `find` | ✅ | Find files by name/glob (recursive) |
 | `ls` | ✅ | List a directory (non-recursive) |
@@ -185,6 +185,10 @@ Chat ships a small set of **primitives** (names aligned with pi coding agent). D
 | `fetch` | ⛔ | Built-in URL fetch: HTML → Markdown (main content, token-efficient), non-HTML as-is; free, SSRF-guarded |
 | `web_search` | ⛔ | Search through a **third-party API** (vendor chosen by `defaults.search.provider`; may be billed); returns titles + URLs |
 | `web_fetch` | ⛔ | Fetch through a **third-party API** (same vendor; returns provider-formatted Markdown; may be billed) |
+
+> **Reading large files**: `read` returns at most 10KB / 2000 lines by default, 100KB / 5000 lines at most, and is capped again by the **remaining context budget**. When truncated, the result tells the model which `offset` to use next; an exhausted budget returns a notice instead of content. `@path` mentions and `@file` arguments are capped by the same budget, so oversized files are never silently pulled into the context.
+>
+> **Editing large files**: `edit` needs the whole file for exact replacement and rejects files above 16 MiB.
 
 **Read-only primitives** (`read`/`grep`/`find`/`ls`) are on by default. **Privileged primitives** (`write`/`edit`/`bash`/`search`/`fetch`/`web_search`/`web_fetch`) are off by default and require an explicit `tools_enable` entry — the safety gate for handing file-writes/command execution/network access to the model.
 
@@ -521,7 +525,7 @@ Auto-compaction triggers when:
 context tokens > window − max(reserve_tokens, max_output + 1024)
 ```
 
-- The window comes from `--context-size` / `defaults.chat.context_size`; otherwise it is resolved from the session's explicit value (same model only), model/provider overrides, the built-in model table, or the provider's `/models` `context_length`. The built-in table only covers mainstream 2026 vendor families with a window of at least 128K; models not matched by the table fall through to `/models`, then to `fallback_context_window` (default 128000). Legacy models that still match a family prefix use that family's default. The `/models` probe only runs when the built-in table does not know the model; it is bounded to 2 seconds and cached in-process (positive results 1 hour, failures 5 minutes). Disable it with `auto_detect_context_window: false` (enabled by default). Override the window with `--context-size` or `defaults.chat.context_size`.
+- The window comes from `--context-size` / `defaults.chat.context_size`; otherwise it is resolved from the session's explicit value (same model only), model/provider overrides, the built-in model table, or the provider's `/models` `context_length` (for Ollama: `/api/ps` `context_length` or `/api/show` `num_ctx`). The built-in table only covers mainstream 2026 vendor families with a window of at least 128K; models not matched by the table fall through to `/models`, then to `fallback_context_window` (default 128000). Legacy models that still match a family prefix use that family's default. The `/models` probe only runs when the built-in table does not know the model; it is bounded to 2 seconds and cached in-process (positive results 1 hour, failures 5 minutes). Disable it with `auto_detect_context_window: false` (enabled by default). Override the window with `--context-size` or `defaults.chat.context_size`.
 - Only messages before the cut point are summarized; roughly `keep_recent_tokens` of recent messages are kept verbatim.
 - Summaries use a fixed structure (Goal / Progress / Key Decisions / Next Steps), update the previous summary incrementally, and append read/modified file lists.
 - The summary request serializes the conversation as text, truncates tool results to `compact_tool_result_chars` (default 2000), and replaces images with placeholders instead of resending base64.
@@ -530,7 +534,9 @@ context tokens > window − max(reserve_tokens, max_output + 1024)
 - `/model` and `/provider` re-resolve the window for the new selection and reset the usage anchor; an explicit window from the previous model is not carried over blindly. `/model default` lets the API/provider choose a model; `/provider default` restores the CLI/config provider. `/context` shows the active provider, model and threshold.
 - `/context` shows token usage, threshold, breakdown, usage anchor, and the last compaction. The status bar also shows `ctx N%` with up to two decimals (for example `ctx 0.86%`); tiny non-zero values render as `<0.01%`.
 - Disable auto-compaction with `--no-auto-compact` or `defaults.chat.auto_compact: false`.
-- **Small local windows** (for example Ollama's default `num_ctx=8192`): set `--context-size` to the server's actual window. MCP tools load on demand by default, so their schemas are not resident; if you explicitly set `tools_on_demand: false`, add `--tools-on-demand` back. Otherwise the system prompt plus MCP tools can exceed the window by themselves, leaving auto-compaction nothing to trim.
+- Tool results, `read` output and `@path` inlining are capped at `Threshold() − current estimate − safety margin`. When the budget is exhausted the tool returns a notice instead of overflowing the request. The margin defaults to 10% of the window (clamped to 256–2048 tokens) to absorb local-estimate vs provider-tokenizer error.
+- If compaction still cannot free enough, the CLI temporarily drops AGENTS.md and the skills catalog from the in-memory system prompt (keeping platform notes and `--system` text) and logs a notice. `/clear` or a new session restores the full context.
+- **Small local windows** (for example Ollama's default `num_ctx=8192`): the CLI reads the actual window from Ollama's `/api/ps` (`context_length`) or `/api/show` (`num_ctx`); use `--context-size` when detection is not possible. MCP tools load on demand by default, so their schemas are not resident; if you explicitly set `tools_on_demand: false`, add `--tools-on-demand` back. Otherwise the system prompt plus MCP tools can exceed the window by themselves, leaving auto-compaction nothing to trim.
 
 ```yaml
 defaults:

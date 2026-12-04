@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -38,6 +39,24 @@ func (m *chatModel) compactConversation(ctx context.Context, turn uint64, count 
 
 	result, err := agent.Compact(ctx, m.client.WithContext(ctx), history, opts)
 	if err != nil {
+		if errors.Is(err, agent.ErrNoReduction) {
+			if er, trimmed, ok := emergencyCompact(history, m.compactSettings, toolsTokens, m.model, "manual-emergency"); ok {
+				if perr := persistCompaction(m.sess, er, m.model); perr != nil {
+					prog.Send(compactDone{turn: turn, err: perr})
+					return
+				}
+				prog.Send(compactDone{
+					turn:           turn,
+					count:          count,
+					kept:           er.KeepLast,
+					summary:        er.Summary,
+					newHistory:     trimmed,
+					lastCompaction: er,
+					contextTokens:  er.Tokens,
+				})
+				return
+			}
+		}
 		prog.Send(compactDone{turn: turn, err: err})
 		return
 	}
@@ -70,7 +89,14 @@ func (m *chatModel) appendUserMessage(input string, warnings []string) {
 
 func (m *chatModel) handleUserMessage(input string) (tea.Model, tea.Cmd) {
 	// Resolve @file mentions: text files inline, images become attachments.
-	expanded, images, warnings := expandMentions(input, readDenyPatterns())
+	// Cap inlining to the space left before the compaction threshold.
+	m.mu.Lock()
+	history := make([]types.ChatMessage, len(m.history))
+	copy(history, m.history)
+	anchor := m.usageAnchor
+	m.mu.Unlock()
+	budget := remainingContextTokens(history, anchor, m.toolsTokens, m.compactSettings)
+	expanded, images, warnings := expandMentionsBudget(input, readDenyPatterns(), budget.maxTokens())
 	return m.startUserTurn(input, expanded, images, warnings)
 }
 

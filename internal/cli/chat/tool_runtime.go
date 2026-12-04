@@ -132,9 +132,10 @@ func (rt *toolRuntime) RequestTools() []types.ToolDefinition {
 
 // Execute runs a single tool call, handling the on-demand meta-tools first.
 // ctx is passed through so interrupting a turn also stops bash/MCP execution.
-func (rt *toolRuntime) Execute(ctx context.Context, c *client.Client, tc types.ToolCall) string {
+// budget is the remaining context available for the result.
+func (rt *toolRuntime) Execute(ctx context.Context, c *client.Client, tc types.ToolCall, budget contextBudget) string {
 	if rt == nil {
-		return executeToolCallMCP(ctx, c, nil, tc)
+		return executeToolCallMCP(ctx, c, nil, tc, budget.maxTokens())
 	}
 	switch tc.Function.Name {
 	case searchToolsName:
@@ -142,7 +143,7 @@ func (rt *toolRuntime) Execute(ctx context.Context, c *client.Client, tc types.T
 	case loadToolsName:
 		return rt.loadTools(tc.Function.Arguments)
 	}
-	return executeToolCallMCP(ctx, c, rt.mcp, tc)
+	return executeToolCallMCP(ctx, c, rt.mcp, tc, budget.maxTokens())
 }
 
 const (

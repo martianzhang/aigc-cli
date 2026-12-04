@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -57,7 +58,22 @@ func (m *chatModel) runTUIAgentLoop(ctx context.Context, turn uint64) {
 			opts := compactionOptions(m.compactSettings, anchor, toolsTokens, m.sess, m.model, "threshold", false, lw)
 			res, cerr := agent.AutoCompact(ctx, turnClient, localHistory, opts)
 			if cerr != nil {
-				if t, tok, ok := switchToolsOnDemand(m.rt, cerr, toolsTokens, lw); ok {
+				if errors.Is(cerr, agent.ErrNoReduction) {
+					if er, trimmed, ok := emergencyCompact(localHistory, m.compactSettings, toolsTokens, m.model, "no-reduction"); ok {
+						localHistory = trimmed
+						anchor = nil
+						lastCompaction = er
+						contextTokens = er.Tokens
+						if err := persistCompaction(m.sess, er, m.model); err != nil {
+							prog.Send(agentDone{turn: turn, err: err, history: localHistory, contextTokens: contextTokens, lastCompaction: lastCompaction})
+							return
+						}
+						fmt.Fprintf(lw, "[auto-compact] summary did not reduce context; trimmed locally (%d -> %d)\r\n", er.TokensBefore, er.Tokens)
+					} else {
+						cooldown = 3
+						fmt.Fprintf(lw, "[auto-compact] failed: %v\r\n", cerr)
+					}
+				} else if t, tok, ok := switchToolsOnDemand(m.rt, cerr, toolsTokens, lw); ok {
 					tools, toolsTokens = t, tok
 				} else {
 					cooldown = 3
@@ -198,6 +214,59 @@ func (m *chatModel) runTUIAgentLoop(ctx context.Context, turn uint64) {
 				default:
 				}
 
+				budget := remainingContextTokens(localHistory, anchor, toolsTokens, m.compactSettings)
+				if budget.Known && budget.Tokens < minToolBudgetTokens {
+					// Keep the current tool-call batch (assistant message plus
+					// any results already produced) intact, and summarize the
+					// older history in memory so the turn can continue.
+					batchStart := len(localHistory) - i - 1
+					if batchStart < 0 {
+						batchStart = 0
+					}
+					base := localHistory[:batchStart]
+					batch := localHistory[batchStart:]
+					lw := &logWriter{prog: prog, turn: turn}
+					fmt.Fprintf(lw, "[context] compacting to make room for the next tool result...\r\n")
+					if newBase, res, ok := compactForBudget(ctx, turnClient, base, m.compactSettings, toolsTokens, m.model, m.sess, lw); ok {
+						localHistory = append(append([]types.ChatMessage(nil), newBase...), batch...)
+						anchor = nil
+						lastCompaction = res
+						contextTokens = res.Tokens
+						budget = remainingContextTokens(localHistory, anchor, toolsTokens, m.compactSettings)
+					}
+					if budget.Known && budget.Tokens < minToolBudgetTokens {
+						if trimmed, ok := shrinkSystemContext(localHistory); ok {
+							localHistory = trimmed
+							anchor = nil
+							budget = remainingContextTokens(localHistory, anchor, toolsTokens, m.compactSettings)
+							fmt.Fprintf(lw, "[context] dropped project context to make room for the next tool result\r\n")
+						}
+					}
+				}
+				if budget.Known && budget.Tokens < minToolBudgetTokens {
+					notice := contextBudgetNotice
+					for _, rest := range choice.Message.ToolCalls[i:] {
+						msg := types.ChatMessage{Role: "tool", ToolCallID: rest.ID, Content: notice}
+						localHistory = append(localHistory, msg)
+						if m.sess != nil {
+							if err := m.sess.AppendMessage(msg, rest.Function.Name, m.toolOutputMax); err != nil {
+								prog.Send(agentDone{turn: turn, err: err, history: localHistory})
+								return
+							}
+						}
+					}
+					prog.Send(toolDone{turn: turn, name: "info", summary: notice})
+					prog.Send(agentDone{
+						turn:            turn,
+						history:         localHistory,
+						contextTokens:   agent.EstimateContext(localHistory, anchor, toolsTokens),
+						lastCompaction:  lastCompaction,
+						compactCooldown: cooldown,
+						usageAnchor:     anchor,
+					})
+					return
+				}
+
 				summary := toolCallSummary(tc.Function.Name, tc.Function.Arguments)
 				detail := confirmDetail(tc.Function.Name, tc.Function.Arguments)
 				diff := toolCallDiff(tc.Function.Name, tc.Function.Arguments)
@@ -228,7 +297,7 @@ func (m *chatModel) runTUIAgentLoop(ctx context.Context, turn uint64) {
 				} else {
 					// Redirect stderr during tool execution
 					restoreStderr := cliutil.SetStderr(&logWriter{prog: prog, turn: turn})
-					toolResult = m.rt.Execute(ctx, turnClient, tc)
+					toolResult = m.rt.Execute(ctx, turnClient, tc, budget)
 					restoreStderr()
 
 					prog.Send(toolDone{

@@ -21,13 +21,14 @@ var ToolDefs = []types.ToolDefinition{
 		Type: "function",
 		Function: types.ToolFunction{
 			Name:        "read",
-			Description: "Read the contents of a local text file (e.g. .txt, .md, .yaml, .json, .go). Use when the user asks about or references a local file. Supports pagination via offset/limit for large files.",
+			Description: "Read the contents of a local text file (e.g. .txt, .md, .yaml, .json, .go). Use when the user asks about or references a local file. Supports pagination via offset/limit for large files. The result is capped by the model's remaining context budget; use offset to continue.",
 			Parameters: json.RawMessage(`{
 				"type": "object",
 				"properties": {
 					"filepath": {"type": "string", "description": "Path to the local file to read (relative to current directory or absolute)"},
 					"offset": {"type": "integer", "description": "Byte offset to start reading from (default 0). Use this to read the next chunk — the response tells you the file size and what offset to use next."},
-					"limit": {"type": "integer", "description": "Max bytes to return (default 10000, max 100000)"}
+					"limit": {"type": "integer", "description": "Max bytes to return (default 10000, max 100000); the context budget may reduce it further"},
+					"max_lines": {"type": "integer", "description": "Max lines to return (default 2000, max 5000)"}
 				},
 				"required": ["filepath"]
 			}`),

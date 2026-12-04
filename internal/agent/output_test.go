@@ -39,6 +39,31 @@ func TestCapToolOutputRuneBoundary(t *testing.T) {
 	}
 }
 
+func TestCapToolOutputToBudget(t *testing.T) {
+	s := strings.Repeat("a", 400) // ~100 tokens
+
+	if got, truncated := CapToolOutputToBudget(s, 1000); truncated || got != s {
+		t.Errorf("CapToolOutputToBudget(1000) = (%q, %v), want unchanged", got, truncated)
+	}
+
+	got, truncated := CapToolOutputToBudget(s, 20)
+	if !truncated || !strings.Contains(got, "context budget 20") {
+		t.Errorf("CapToolOutputToBudget(20) = (%q, %v), want a budget marker", got, truncated)
+	}
+	if !utf8.ValidString(got) {
+		t.Error("budget cap split a multi-byte rune")
+	}
+
+	got, truncated = CapToolOutputToBudget(s, 0)
+	if !truncated || !strings.Contains(got, "context budget exhausted") {
+		t.Errorf("CapToolOutputToBudget(0) = (%q, %v), want exhausted notice", got, truncated)
+	}
+
+	if got, truncated := CapToolOutputToBudget(s, -1); truncated || got != s {
+		t.Errorf("CapToolOutputToBudget(-1) = (%q, %v), want unchanged under the hard cap", got, truncated)
+	}
+}
+
 func TestCappedOutput(t *testing.T) {
 	w := newCappedOutput(10)
 	if n, err := w.Write([]byte("0123456789abcdef")); n != 16 || err != nil {

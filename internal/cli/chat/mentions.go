@@ -31,10 +31,18 @@ const (
 // is enforced exactly as it is for the read tool. Binary and oversized files are
 // refused (and reported as warnings) rather than silently inlined.
 func expandMentions(text string, deny []string) (string, []types.ChatImage, []string) {
+	return expandMentionsBudget(text, deny, -1)
+}
+
+// expandMentionsBudget is expandMentions with a shared token budget for every
+// inline file. maxTokens < 0 keeps the legacy 1 MiB cap; 0 means the context is
+// already exhausted.
+func expandMentionsBudget(text string, deny []string, maxTokens int) (string, []types.ChatImage, []string) {
 	var (
-		out      strings.Builder
-		images   []types.ChatImage
-		warnings []string
+		out       strings.Builder
+		images    []types.ChatImage
+		warnings  []string
+		remaining = maxTokens
 	)
 	rest := text
 	for {
@@ -45,10 +53,16 @@ func expandMentions(text string, deny []string) (string, []types.ChatImage, []st
 		}
 		out.WriteString(rest[:at])
 		token, tail := splitMention(rest[at:])
-		inline, imgs, warns := resolveMention(strings.TrimPrefix(token, "@"), deny)
+		inline, imgs, warns, used := resolveMention(strings.TrimPrefix(token, "@"), deny, remaining)
 		out.WriteString(inline)
 		images = append(images, imgs...)
 		warnings = append(warnings, warns...)
+		if remaining >= 0 {
+			remaining -= used
+			if remaining < 0 {
+				remaining = 0
+			}
+		}
 		rest = tail
 	}
 	return out.String(), images, warnings
@@ -84,38 +98,79 @@ func isMentionSpace(b byte) bool {
 }
 
 // resolveMention reads one @path reference, returning the text to substitute,
-// any image attachments, and user-facing warnings.
-func resolveMention(path string, deny []string) (string, []types.ChatImage, []string) {
+// any image attachments, user-facing warnings, and the tokens consumed from the
+// shared context budget.
+func resolveMention(path string, deny []string, maxTokens int) (string, []types.ChatImage, []string, int) {
 	token := "@" + path
 	if path == "" {
-		return token, nil, nil
+		return token, nil, nil, 0
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
+	if err != nil || !info.Mode().IsRegular() {
 		// Not an attachable file: leave the token as literal text.
-		return token, nil, nil
+		return token, nil, nil, 0
 	}
-	data, err := agent.ReadFileRaw(path, deny)
+	if maxTokens == 0 {
+		return token, nil, []string{fmt.Sprintf("not attached %s: context budget exhausted", path)}, 0
+	}
+
+	// Sniff images from a small sample so a large text file is not read twice.
+	sample, _, err := agent.ReadFileRawCapped(path, deny, 512)
 	if err != nil {
-		return token, nil, []string{fmt.Sprintf("not attached %s: %v", path, err)}
+		return token, nil, []string{fmt.Sprintf("not attached %s: %v", path, err)}, 0
 	}
-	if mime, ok := imageMimeFor(data, path); ok {
-		if len(data) > maxImageBytes {
+	if mime, ok := imageMimeFor(sample, path); ok {
+		img := types.ChatImage{Name: filepath.Base(path), MIMEType: mime}
+		imgTokens := agent.EstimateImageTokens(img)
+		if maxTokens >= 0 && imgTokens > maxTokens {
 			return token, nil, []string{fmt.Sprintf(
-				"not attached %s: image exceeds %d MiB", path, maxImageBytes>>20)}
+				"not attached %s: image exceeds remaining context budget", path)}, 0
 		}
-		img := types.ChatImage{Name: filepath.Base(path), MIMEType: mime, Data: data}
-		return fmt.Sprintf("[attached image: %s]", path), []types.ChatImage{img}, nil
+		if info.Size() > maxImageBytes {
+			return token, nil, []string{fmt.Sprintf(
+				"not attached %s: image exceeds %d MiB", path, maxImageBytes>>20)}, 0
+		}
+		data, truncated, err := agent.ReadFileRawCapped(path, deny, maxImageBytes)
+		if err != nil {
+			return token, nil, []string{fmt.Sprintf("not attached %s: %v", path, err)}, 0
+		}
+		if truncated {
+			return token, nil, []string{fmt.Sprintf(
+				"not attached %s: image exceeds %d MiB", path, maxImageBytes>>20)}, 0
+		}
+		img.Data = data
+		return fmt.Sprintf("[attached image: %s]", path), []types.ChatImage{img}, nil, imgTokens
+	}
+
+	maxBytes := maxInlineBytes
+	if maxTokens > 0 {
+		budgetBytes := maxTokens * 4
+		if budgetBytes < maxBytes {
+			maxBytes = budgetBytes
+		}
+	}
+	if info.Size() > int64(maxBytes) {
+		return token, nil, []string{fmt.Sprintf(
+			"not inlined %s: %d bytes exceeds the inline limit or remaining context budget; use read with offset",
+			path, info.Size())}, 0
+	}
+	data, truncated, err := agent.ReadFileRawCapped(path, deny, maxBytes)
+	if err != nil {
+		return token, nil, []string{fmt.Sprintf("not attached %s: %v", path, err)}, 0
+	}
+	if truncated {
+		return token, nil, []string{fmt.Sprintf(
+			"not inlined %s: exceeds remaining context budget; use read with offset", path)}, 0
 	}
 	if agent.LooksBinary(data) {
-		return token, nil, []string{fmt.Sprintf("not inlined %s: binary file", path)}
+		return token, nil, []string{fmt.Sprintf("not inlined %s: binary file", path)}, 0
 	}
-	if len(data) > maxInlineBytes {
+	tokens := agent.EstimateTokens(string(data))
+	if maxTokens >= 0 && tokens > maxTokens {
 		return token, nil, []string{fmt.Sprintf(
-			"not inlined %s: %d bytes exceeds the %d KiB inline limit",
-			path, len(data), maxInlineBytes>>10)}
+			"not inlined %s: exceeds remaining context budget; use read with offset", path)}, 0
 	}
-	return fmt.Sprintf("<file name=%q>\n%s\n</file>", path, string(data)), nil, nil
+	return fmt.Sprintf("<file name=%q>\n%s\n</file>", path, string(data)), nil, nil, tokens
 }
 
 // imageMimeFor reports whether data/path denotes an attachable image and, if so,

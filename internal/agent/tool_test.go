@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -82,6 +83,70 @@ func TestReadFile_binary(t *testing.T) {
 	got := ReadFile(string(args))
 	if !strings.Contains(got, "binary file") {
 		t.Errorf("ReadFile(binary) = %q, want binary notice", got)
+	}
+}
+
+func TestReadFileBudgetAndLines(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "big.txt")
+	var body strings.Builder
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&body, "line %03d\n", i)
+	}
+	if err := os.WriteFile(path, []byte(body.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	args, _ := json.Marshal(map[string]any{"filepath": path, "max_lines": 10})
+	got := ReadFileWithPolicyBudget(string(args), nil, -1)
+	if !strings.Contains(got, "max_lines") {
+		t.Errorf("line-limited read missing marker:\n%s", got)
+	}
+	if strings.Count(got, "line ") != 10 {
+		t.Errorf("line-limited read returned %d lines, want 10:\n%s", strings.Count(got, "line "), got)
+	}
+	if !strings.Contains(got, "offset=") {
+		t.Errorf("line-limited read missing continuation:\n%s", got)
+	}
+
+	args, _ = json.Marshal(map[string]any{"filepath": path})
+	got = ReadFileWithPolicyBudget(string(args), nil, 20)
+	if !strings.Contains(got, "context budget") {
+		t.Errorf("budget-limited read missing marker:\n%s", got)
+	}
+	if !strings.Contains(got, "offset=") {
+		t.Errorf("budget-limited read missing continuation:\n%s", got)
+	}
+
+	got = ReadFileWithPolicyBudget(string(args), nil, 0)
+	if !strings.Contains(got, "context budget exhausted") {
+		t.Errorf("exhausted read = %q, want budget notice", got)
+	}
+
+	args, _ = json.Marshal(map[string]any{"filepath": path, "offset": 20, "limit": 10})
+	got = ReadFileWithPolicyBudget(string(args), nil, -1)
+	if !strings.Contains(got, "Showing bytes 20-30") {
+		t.Errorf("offset read = %q, want bytes 20-30", got)
+	}
+}
+
+func TestReadFileRawCapped(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "note.md")
+	if err := os.WriteFile(path, []byte("0123456789abcdef"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	data, truncated, err := ReadFileRawCapped(path, nil, 10)
+	if err != nil {
+		t.Fatalf("ReadFileRawCapped() error: %v", err)
+	}
+	if !truncated || string(data) != "0123456789" {
+		t.Errorf("ReadFileRawCapped() = %q, truncated=%v; want first 10 bytes and truncated", data, truncated)
+	}
+
+	if _, _, err := ReadFileRawCapped(dir, nil, 10); err == nil {
+		t.Error("ReadFileRawCapped(directory) = nil error, want not-a-regular-file")
 	}
 }
 

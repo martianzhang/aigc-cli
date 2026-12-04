@@ -68,6 +68,49 @@ func TestSwitchToolsOnDemandNoBenefit(t *testing.T) {
 	}
 }
 
+func TestShrinkSystemContext(t *testing.T) {
+	history := []types.ChatMessage{
+		{Role: "system", Content: "platform notes\n\n# Project context (AGENTS.md)\n\nlong project rules"},
+		{Role: "user", Content: "hi"},
+	}
+	out, ok := shrinkSystemContext(history)
+	if !ok {
+		t.Fatal("shrinkSystemContext() = false, want a change")
+	}
+	if strings.Contains(out[0].Content, "long project rules") {
+		t.Error("project context was not removed")
+	}
+	if !strings.Contains(out[0].Content, "platform notes") {
+		t.Error("platform prompt was not preserved")
+	}
+	if !strings.Contains(out[0].Content, "omitted") {
+		t.Error("omission notice missing")
+	}
+
+	if _, ok := shrinkSystemContext([]types.ChatMessage{{Role: "system", Content: "plain"}}); ok {
+		t.Error("shrinkSystemContext() changed a prompt without optional context")
+	}
+}
+
+func TestEmergencyCompact(t *testing.T) {
+	settings := agent.Settings{Window: 1000, ReserveTokens: 256, MaxOutputTokens: 128}
+	history := []types.ChatMessage{
+		{Role: "system", Content: "system"},
+		{Role: "user", Content: strings.Repeat("a", 8000)},
+	}
+
+	res, trimmed, ok := emergencyCompact(history, settings, 0, "test-model", "test")
+	if !ok {
+		t.Fatal("emergencyCompact() = false, want a local trim")
+	}
+	if res.Tokens >= res.TokensBefore {
+		t.Errorf("emergencyCompact() tokens = %d -> %d, want a reduction", res.TokensBefore, res.Tokens)
+	}
+	if len(trimmed) == 0 {
+		t.Error("emergencyCompact() returned an empty history")
+	}
+}
+
 func TestSwitchToolsOnDemandIgnoresOtherErrors(t *testing.T) {
 	rt := newToolRuntime(nil, nil)
 	rt.onDemand = false

@@ -142,16 +142,25 @@ func runChat(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	// Cap @file inlining to the space left before compaction. --dry-run keeps
+	// the legacy byte cap because it never sends a request, and a pure --json
+	// body is forwarded verbatim without expansion.
+	inlineBudget := contextBudget{}
+	needInline := chatJSONFlag == "" || cliutil.HasFlagChanged(cmd, "system") || messageFlagChanged(cmd)
+	if !chatDryRun && needInline {
+		inlineBudget = preRequestInlineBudget(cmd, chatCfg)
+	}
+
 	// --json mode is always single-turn
 	if chatJSONFlag != "" {
-		req, err := buildChatRequest(cmd)
+		req, err := buildChatRequest(cmd, inlineBudget)
 		if err != nil {
 			return err
 		}
 		return sendChatRequest(cmd, req)
 	}
 
-	req, err := buildChatRequest(cmd)
+	req, err := buildChatRequest(cmd, inlineBudget)
 	if err != nil {
 		return err
 	}
