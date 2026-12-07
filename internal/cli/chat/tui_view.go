@@ -84,17 +84,53 @@ func (m *chatModel) renderMessages() string {
 	return m.msgCache
 }
 
+// collapsedThinkingText returns a one-line preview of a thinking trace. The
+// full trace stays behind the same Ctrl+O toggle as a tool card.
+func (m *chatModel) collapsedThinkingText(body string) string {
+	lines := strings.Split(body, "\n")
+	first := ""
+	for _, line := range lines {
+		if strings.TrimSpace(line) != "" {
+			first = strings.TrimSpace(line)
+			break
+		}
+	}
+	if first == "" {
+		return "… (Ctrl+O to expand)"
+	}
+	if len(lines) <= 1 {
+		return clipString(first, m.bodyWidth())
+	}
+	hint := fmt.Sprintf(" … (%d lines, click or Ctrl+O to expand)", len(lines))
+	width := m.bodyWidth() - lipgloss.Width(hint)
+	if width < 20 {
+		width = 20
+	}
+	return clipString(first, width) + hint
+}
+
 // renderMessagesWithStream returns cached messages plus any in-progress
 // streaming content — much faster than re-rendering all messages on every chunk.
 func (m *chatModel) renderMessagesWithStream() string {
+	m.liveThinkStart, m.liveThinkEnd = 0, -1
 	var previews []string
-	if trace := strings.TrimSpace(m.reasoningBuf.String()); trace != "" {
+	line := 0
+	if m.msgCache != "" {
+		line = strings.Count(m.msgCache, "\n") + 1
+	}
+	if trace := normalizeThinkingText(m.reasoningBuf.String()); trace != "" {
+		body := m.collapsedThinkingText(trace)
+		if m.thinkingExpanded {
+			body = trace
+		}
 		preview, _ := m.renderMessageBlock(
 			m.styles.thinkBlock,
 			m.styles.thinkMsg.Render("Thinking:"),
-			m.styles.thinkBody.Render(trace),
+			m.styles.thinkBody.Render(body),
 		)
 		previews = append(previews, preview)
+		m.liveThinkStart = line
+		m.liveThinkEnd = line + strings.Count(preview, "\n")
 	}
 	if body := strings.TrimSpace(m.streamBuf.String()); body != "" {
 		// Reformatting markdown on every token would be far too slow, so the
@@ -127,10 +163,14 @@ func (m *chatModel) renderOneMessage(msg message) (string, []string) {
 	case "assistant":
 		return m.renderMessageBlock(m.styles.asstBlock, m.styles.asstMsg.Render("Assistant:"), m.renderMarkdown(msg.content))
 	case "thinking":
+		body := normalizeThinkingText(msg.content)
+		if !msg.expanded {
+			body = m.collapsedThinkingText(body)
+		}
 		return m.renderMessageBlock(
 			m.styles.thinkBlock,
 			m.styles.thinkMsg.Render("Thinking:"),
-			m.styles.thinkBody.Render(msg.content),
+			m.styles.thinkBody.Render(body),
 		)
 	case "system":
 		return hardLineBreaks(m.styles.sysMsg.Render(strings.TrimRight(msg.content, "\n")))
@@ -378,6 +418,11 @@ func (m *chatModel) refreshViewport() {
 	// follow new content only when they are already at the bottom.
 	atBottom := m.viewport.AtBottom()
 	rendered := m.renderMessages()
+	if m.streamBuf.Len() > 0 || m.reasoningBuf.Len() > 0 {
+		// Keep the in-progress thinking/answer preview when a click or log
+		// message refreshes the viewport mid-stream.
+		rendered = m.renderMessagesWithStream()
+	}
 	m.viewport.SetContent(rendered)
 	if atBottom {
 		m.viewport.GotoBottom()

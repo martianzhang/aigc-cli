@@ -157,8 +157,8 @@ type message struct {
 	toolDetail string
 	// toolDiff is a pre-rendered +/- diff for write/edit calls.
 	toolDiff string
-	// expanded controls whether the full command and a long tool output are
-	// shown. Ctrl+O or a click on the tool card toggles it.
+	// expanded controls whether the full command, a long tool output, or a
+	// thinking trace is shown. Ctrl+O (or a click on a tool card) toggles it.
 	expanded bool
 }
 
@@ -202,6 +202,13 @@ type chatModel struct {
 	// live in a dim block and flushed into messages[] at the same boundaries as
 	// streamBuf, but never added to history.
 	reasoningBuf *strings.Builder
+	// thinkingExpanded controls the live thinking preview. The flushed message
+	// inherits it so expanding during streaming keeps the full trace visible.
+	thinkingExpanded bool
+	// liveThinkStart/liveThinkEnd are transcript line indices (0-based) of the
+	// live Thinking preview. End < Start means there is no live preview.
+	liveThinkStart int
+	liveThinkEnd   int
 
 	// msgCache caches the rendered messages (without streaming) so we don't
 	// re-render all messages on every streamChunk.

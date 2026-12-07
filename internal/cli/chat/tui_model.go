@@ -152,6 +152,7 @@ func newChatModel(c *client.Client, tools []types.ToolDefinition, maxIt int, mdl
 		histIdx:      -1,
 		streamBuf:    &strings.Builder{},
 		reasoningBuf: &strings.Builder{},
+		liveThinkEnd: -1,
 		mu:           &sync.Mutex{},
 		system:       sys, // store original for /clear; date hint in history separately
 		ctx:          ctx,

@@ -176,6 +176,162 @@ func TestReasoningChunkRendersThinkingBlock(t *testing.T) {
 	}
 }
 
+func TestThinkingBlockCollapsedByDefault(t *testing.T) {
+	m := newTestModel(t)
+	msg := message{role: "thinking", content: "first line\nsecond line\nthird line"}
+
+	collapsed, _ := m.renderOneMessage(msg)
+	collapsed = stripANSI(collapsed)
+	if !strings.Contains(collapsed, "first line") || !strings.Contains(collapsed, "3 lines") {
+		t.Errorf("collapsed thinking = %q, want first line and line count", collapsed)
+	}
+	if strings.Contains(collapsed, "second line") {
+		t.Errorf("collapsed thinking leaked the full trace: %q", collapsed)
+	}
+
+	msg.expanded = true
+	expanded, _ := m.renderOneMessage(msg)
+	if !strings.Contains(stripANSI(expanded), "second line") {
+		t.Errorf("expanded thinking missing the full trace: %q", stripANSI(expanded))
+	}
+}
+
+func TestClickConfirmBoxExpandsToolCard(t *testing.T) {
+	m := newTestModel(t)
+	m.messages = append(m.messages, message{
+		role:    "tool",
+		tool:    "bash",
+		content: strings.Repeat("line\n", 30),
+	})
+	m.pending = &pendingConfirm{
+		name:    "bash",
+		summary: "bash x",
+		detail:  "cat <<EOF\nline1\nline2",
+		reply:   make(chan confirmReply, 1),
+	}
+	m.syncLayout()
+	m.refreshViewport()
+
+	// First command row inside the confirm box.
+	y := 1 + m.viewport.Height + 2
+	updated, _ := m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, Y: y})
+	m = updated.(*chatModel)
+	if last := m.messages[len(m.messages)-1]; !last.expanded {
+		t.Error("click on the confirm-box command preview did not expand the tool card")
+	}
+}
+
+func TestCtrlOExpandsToolCardWhileConfirming(t *testing.T) {
+	m := newTestModel(t)
+	m.messages = append(m.messages, message{
+		role:    "tool",
+		tool:    "bash",
+		content: strings.Repeat("line\n", 30),
+	})
+	m.pending = &pendingConfirm{name: "bash", summary: "bash x", reply: make(chan confirmReply, 1)}
+	m.syncLayout()
+	m.refreshViewport()
+
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+	m = updated.(*chatModel)
+	if last := m.messages[len(m.messages)-1]; !last.expanded {
+		t.Error("Ctrl+O did not expand the tool card while confirming")
+	}
+}
+
+func TestClickExpandsToolCardWhileConfirming(t *testing.T) {
+	m := newTestModel(t)
+	m.messages = append(m.messages, message{
+		role:    "tool",
+		tool:    "bash",
+		content: strings.Repeat("line\n", 30),
+	})
+	m.pending = &pendingConfirm{name: "bash", summary: "bash x", reply: make(chan confirmReply, 1)}
+	m.syncLayout()
+	m.refreshViewport()
+	m.viewport.GotoTop()
+
+	var line int
+	for _, r := range m.msgRanges {
+		if r.role == "tool" {
+			line = r.start
+			break
+		}
+	}
+	y := line + 1 // transcriptLineAt subtracts the one-row header
+	if y >= m.viewport.Height {
+		t.Skipf("tool card at row %d is outside the %d-row test viewport", y, m.viewport.Height)
+	}
+
+	m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, Y: y})
+	updated, _ := m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease, Y: y})
+	m = updated.(*chatModel)
+	if last := m.messages[len(m.messages)-1]; !last.expanded {
+		t.Error("click did not expand the tool card while confirming")
+	}
+}
+
+func TestClickExpandsLiveThinkingThroughMouse(t *testing.T) {
+	m := newTestModel(t)
+	m.turnID = 1
+	m.reasoningBuf.WriteString("first line\nsecond line\nthird line")
+	m.renderMessagesWithStream()
+	y := m.liveThinkStart + 1 // transcriptLineAt subtracts the one-row header
+	if y >= m.viewport.Height {
+		t.Skipf("live preview at row %d is outside the %d-row test viewport", y, m.viewport.Height)
+	}
+
+	m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionPress, Y: y})
+	updated, _ := m.Update(tea.MouseMsg{Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease, Y: y})
+	m = updated.(*chatModel)
+	if !m.thinkingExpanded {
+		t.Error("mouse click did not expand the live thinking preview")
+	}
+}
+
+func TestClickExpandsLiveThinking(t *testing.T) {
+	m := newTestModel(t)
+	m.turnID = 1
+	m.reasoningBuf.WriteString("first line\nsecond line\nthird line")
+	m.renderMessagesWithStream() // populate the live preview line range
+	if m.liveThinkEnd < m.liveThinkStart {
+		t.Fatalf("live thinking range = %d..%d, want a valid range", m.liveThinkStart, m.liveThinkEnd)
+	}
+	if !m.toggleToolAtLine(m.liveThinkStart) {
+		t.Fatal("click on the live thinking preview did not toggle")
+	}
+	if !m.thinkingExpanded {
+		t.Error("click did not expand the live thinking preview")
+	}
+}
+
+func TestToggleExpandsLiveThinking(t *testing.T) {
+	m := newTestModel(t)
+	m.turnID = 1
+	m.reasoningBuf.WriteString("first line\nsecond line\nthird line")
+
+	m.toggleLastToolExpanded()
+	if !m.thinkingExpanded {
+		t.Fatal("toggle did not expand the live thinking preview")
+	}
+	if !strings.Contains(stripANSI(m.renderMessagesWithStream()), "second line") {
+		t.Error("expanded live preview is missing the full trace")
+	}
+}
+
+func TestToggleExpandsThinking(t *testing.T) {
+	m := newTestModel(t)
+	m.messages = []message{{role: "thinking", content: "a\nb"}}
+	m.toggleLastToolExpanded()
+	if !m.messages[0].expanded {
+		t.Error("toggle did not expand the thinking block")
+	}
+	m.toggleLastToolExpanded()
+	if m.messages[0].expanded {
+		t.Error("toggle did not collapse the thinking block")
+	}
+}
+
 // TestRenderMessageBlockEmptyBody guards that an empty reply (or one that was
 // only whitespace) renders just the label, without a stray blank row.
 func TestRenderMessageBlockEmptyBody(t *testing.T) {

@@ -66,6 +66,9 @@ func (m *chatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if cmd, ok := m.clickConfirmOption(msg); ok {
 				return m, cmd
 			}
+			if m.clickConfirmExpand(msg) {
+				return m, nil
+			}
 			m.startSelection(msg)
 			return m, nil
 		case m.selActive && msg.Action == tea.MouseActionMotion:
@@ -372,6 +375,7 @@ func (m *chatModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.streamBuf.Reset()
 		m.reasoningBuf.Reset()
+		m.thinkingExpanded = false
 		m.err = nil
 		m.pending = nil
 		m.usageAnchor = nil
@@ -420,11 +424,16 @@ func (m *chatModel) flushStream() {
 // before flushStream so reasoning always appears above the answer or tool card
 // that follows it, and the trace never enters the conversation history.
 func (m *chatModel) flushReasoning() {
-	trace := strings.TrimSpace(strings.ReplaceAll(m.reasoningBuf.String(), "\r", ""))
+	trace := normalizeThinkingText(m.reasoningBuf.String())
 	if trace != "" {
-		m.messages = append(m.messages, message{role: "thinking", content: trace})
+		m.messages = append(m.messages, message{
+			role:     "thinking",
+			content:  trace,
+			expanded: m.thinkingExpanded,
+		})
 	}
 	m.reasoningBuf.Reset()
+	m.thinkingExpanded = false
 }
 
 // normalizeLogText cleans up stderr captured from tool execution before it is

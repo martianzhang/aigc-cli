@@ -66,11 +66,22 @@ func (m *chatModel) cancelTurn() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// toggleLastToolExpanded expands or collapses the most recent tool card
-// (full command plus full output).
+// toggleLastToolExpanded expands or collapses the most recent expandable card:
+// a tool card (full command plus full output) or a thinking trace.
 func (m *chatModel) toggleLastToolExpanded() (tea.Model, tea.Cmd) {
+	// A thinking trace that is still streaming lives in reasoningBuf, not in
+	// messages yet; toggle the live preview first.
+	if m.reasoningBuf.Len() > 0 {
+		m.thinkingExpanded = !m.thinkingExpanded
+		atBottom := m.viewport.AtBottom()
+		m.viewport.SetContent(m.renderMessagesWithStream())
+		if atBottom {
+			m.viewport.GotoBottom()
+		}
+		return m, nil
+	}
 	for i, msg := range slices.Backward(m.messages) {
-		if msg.role == "tool" && msg.tool != "" {
+		if (msg.role == "tool" && msg.tool != "") || msg.role == "thinking" {
 			m.messages[i].expanded = !msg.expanded
 			m.refreshViewport()
 			break
@@ -130,6 +141,31 @@ func (m *chatModel) confirmOptionRow() (int, bool) {
 	// View layout: header, viewport, separator, then the confirm box.
 	boxTop := 1 + m.viewport.Height + 1
 	return boxTop + 1 + n, true // +1 for the "Confirm <tool>" row
+}
+
+// clickConfirmExpand expands the tool card when the user clicks the command
+// preview inside the confirmation box. The hint already points at the card
+// above; making the preview itself clickable is more discoverable.
+func (m *chatModel) clickConfirmExpand(msg tea.MouseMsg) bool {
+	if m.pending == nil || m.suggesting {
+		return false
+	}
+	rows, hidden := confirmCommandRows(m.pending)
+	n := len(rows)
+	if hidden > 0 {
+		n++
+	}
+	if n == 0 {
+		return false
+	}
+	// View layout: header, viewport, separator, then the confirm box. The
+	// command rows start one row below the "Confirm <tool>" header.
+	boxTop := 1 + m.viewport.Height + 1
+	if msg.Y < boxTop+1 || msg.Y > boxTop+n {
+		return false
+	}
+	m.toggleLastToolExpanded()
+	return true
 }
 
 // clickConfirmOption maps a click on the option legend to the same action as
@@ -262,8 +298,13 @@ func (m *chatModel) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.clearSelection()
 	}
 
-	// A pending tool confirmation owns the keyboard until answered.
+	// A pending tool confirmation owns the keyboard until answered, but
+	// Ctrl+O must still expand the card so the user can review the full
+	// command/output before deciding.
 	if m.pending != nil {
+		if msg.Type == tea.KeyCtrlO {
+			return m.toggleLastToolExpanded()
+		}
 		return m.handleConfirmKey(msg)
 	}
 
