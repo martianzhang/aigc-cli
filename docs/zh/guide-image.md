@@ -87,6 +87,9 @@ aigc-cli img -P tencent -m hy-world2-panorama \
 | `--moderation` | | 审核强度：`auto`、`low` | APIMart |
 | `--output-compression` | | 压缩率 0-100（jpeg/webp） | APIMart |
 | `--image-url` | `-i` | 图片输入：URL 或本地文件路径（可重复） | 通用 |
+| `--svg` | | 图像转 SVG 模式：把 `--image-url` 输入交给 image-to-SVG 模型（如 Unlimited-SVG）；输出 `<原文件名>.svg` | 通用 |
+| `--temperature` | | `--svg` 模式的采样温度 0–1（图纸/CAD 建议 0–0.3，照片/插画 0.5–0.8） | `--svg` |
+| `--max-output` | | `--svg` 模式的最大输出 token 数（默认 30000，上限 32768） | `--svg` |
 | `--decode` | `-d` | 把 `--image-url` 中的 base64 文本文件（data URI / 裸 base64）解码为真实图片；配合 `--output-format` 可转换格式 | 通用 |
 | `--mask-url` | | 蒙版图片 URL（inpainting） | APIMart |
 | `--json` | | JSON 输入（文件、字符串或 `-` 表示 stdin） | 通用 |
@@ -490,6 +493,38 @@ curl -X POST https://api.ofox.ai/v1/images/edits \
 > 💡 **`--edit` 强制编辑协议**：不想依赖域名自动识别时，用 `--edit -i ... -p ...` 强制走编辑协议——OpenAI 家族 → multipart `/images/edits`；ZeekAI → JSON edits；APIMart → Grok 异步。**配合 `--edit` 时，`--json` 对象的键值会被映射为 multipart 表单字段**（文件仍用 `-i`），可用来传厂商私有字段（如 `input_fidelity`）；单独的 `--json`（不带 `--edit`）仍是逐字透传、走 `/images/generations`。
 
 > ⚠️ 判定按域名进行：只有上述 OpenAI 家族域名会自动切换。若你用的是其它同样只认 multipart edits 的中转，请提 issue 补充域名；接受顶层 `image_urls` 的兼容中转行为不变。
+
+## 图像转 SVG（--svg）
+
+`--svg` 模式把 `--image-url` 输入交给 image-to-SVG 模型（如百度千帆的 `unlimited-svg`），按 Chat Completions 协议调用并生成 `.svg` 文件：
+
+```bash
+aigc-cli image --svg --image-url image.png -P baidu -m unlimited-svg
+# → image.svg（输出到全局 -o 目录，默认当前目录）
+
+aigc-cli image --svg --image-url image.png -P baidu -m unlimited-svg \
+  --temperature 0 --max-output 30000 --preview
+```
+
+配置要求：
+
+```yaml
+providers:
+  baidu:
+    type: openai
+    api_key: "bce-v3/..."            # 千帆 API Key（Bearer）
+    base_url: "https://qianfan.baidubce.com/v2"
+```
+
+- 需要显式指定 provider 和模型（`-P baidu -m unlimited-svg`）；`--svg` 不读取 `defaults.image.provider/model`，避免误用文生图模型。
+- 输出文件按第一个输入自动命名：本地 `image.png` / URL `.../a.png?token=x` → `<输出目录>/image.svg`、`a.svg`；无可用文件名时用 `output.svg`。
+- 支持本地图片路径、HTTP(S) URL 和 `data:image/...` data URI；可传多个 `--image-url`，CLI 会全部放进同一次请求，由模型/厂商决定是否支持。
+- 请求固定使用提示词 `<image> SVG:`；`--temperature` 传给请求（默认 0.5），`--max-output` 对应 `max_tokens`（默认 30000，上限 32768）。
+- 内部使用流式返回，默认超时 5001 秒；`--timeout` 可覆盖。
+- 响应中的 `<svg>...</svg>` 会被提取并校验 XML 良构；缺少 `xmlns` 时自动补全。`finish_reason != stop` 或 SVG 不完整会给出明确报错。
+- `--preview` 使用系统默认程序打开生成的 SVG。
+- `--edit` / `--decode` / `--compress` / `--prompt` / `--mask-url` / `--json` / `--inject-json` / `--output-format` 不能与 `--svg` 同时使用；会直接报错。
+- `--dry-run` 打印等价的 Chat Completions curl。
 
 ## 解码模式（--decode）
 

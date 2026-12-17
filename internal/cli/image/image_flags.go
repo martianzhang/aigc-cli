@@ -29,6 +29,9 @@ var (
 	genEdit         bool // Grok Imagine 1.5 edit mode
 	genPreview      bool
 	genDecode       bool // decode base64 text files / convert image format for --image-url
+	genSVG          bool // image-to-SVG mode (--svg)
+	genTemperature  float64
+	genMaxOutput    int
 )
 
 // registerImageGenerateFlags adds the image generation flags to a command.
@@ -58,6 +61,9 @@ func registerImageGenerateFlags(cmd *cobra.Command) {
 	f.StringVar(&genResponseFmt, "response-format", "", "Response format: url, b64_json (OpenAI/OpenRouter/Agnes)")
 	f.BoolVar(&genDryRun, "dry-run", false, "Print request parameters without calling API")
 	f.BoolVar(&genEdit, "edit", false, "Edit mode: force the provider's image-edit protocol (APIMart Grok / OpenAI-family multipart /images/edits / ZeekAI); requires --image-url")
+	f.BoolVar(&genSVG, "svg", false, "SVG mode: convert --image-url input(s) to SVG with an image-to-SVG model (e.g. -P baidu -m unlimited-svg -i image.png)")
+	f.Float64Var(&genTemperature, "temperature", 0.5, "SVG mode: sampling temperature 0-1 (0-0.3 for CAD/diagrams, 0.5-0.8 for photos)")
+	f.IntVar(&genMaxOutput, "max-output", 30000, "SVG mode: maximum output tokens (default 30000, max 32768)")
 	f.BoolVar(&genPreview, "preview", false, "Open generated image inline in the terminal when supported, else with the system viewer (opt out: --no-inline-preview or AIGC_CLI_NO_INLINE_PREVIEW)")
 	f.StringVar(&options.Shared.JSONInput, "json", "", "JSON file path, JSON string, or \"-\" for stdin")
 	f.StringVar(&options.Shared.InjectJSON, "inject-json", "", "JSON object merged additively into the request body (arrays append, scalars overwrite); use it for vendor-private fields; JSON string or file path")

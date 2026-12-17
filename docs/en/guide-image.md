@@ -64,6 +64,9 @@ Other panorama models (HY-Pano 2.0, DiT360, Qwen 360 Diffusion, Skybox AI, …) 
 | `--output-format` / `-f` | Output format: `png`, `jpeg`, `webp` (plus `gif` on GPT Image 2.6+) | `png` |
 | `--number` / `-n` | Number of images to generate (1-4); the legacy `--n` spelling still works | 1 |
 | `--preview` | Show the result inline in the terminal (iTerm2/Kitty/Sixel and a real terminal on stdout), otherwise open it with the system viewer. The payload is downscaled and capped at 512 KB; `--no-inline-preview` or `AIGC_CLI_NO_INLINE_PREVIEW=1` always uses the system viewer (see [Preview](guide-preview.md)) | off |
+| `--svg` | Image-to-SVG mode: send `--image-url` input(s) to an image-to-SVG model (e.g. Unlimited-SVG); writes `<input stem>.svg` | off |
+| `--temperature` | SVG mode: sampling temperature 0-1 (0-0.3 for CAD/diagrams, 0.5-0.8 for photos) | 0.5 |
+| `--max-output` | SVG mode: maximum output tokens | 30000 (max 32768) |
 
 ### Provider-specific parameters
 
@@ -411,6 +414,53 @@ Remote URLs, data URIs, and raw base64 are downloaded/decoded into file parts be
 > 💡 **`--edit` forces the edit protocol:** when you don't want to rely on domain auto-detection, `--edit -i ... -p ...` forces the edit path — OpenAI-family → multipart `/images/edits`; ZeekAI → JSON edits; APIMart → Grok async. **With `--edit`, a `--json` object's keys are mapped to multipart form fields** (files still come from `-i`), so you can pass vendor-specific fields (e.g. `input_fidelity`). A standalone `--json` (without `--edit`) is still verbatim passthrough to `/images/generations`.
 
 > ⚠️ Detection is domain-based: only the OpenAI-family domains above switch automatically. If you use another relay that also only accepts multipart edits, please file an issue to add its domain; relays that accept top-level `image_urls` are unchanged.
+
+## Image-to-SVG Mode (--svg)
+
+`--svg` sends the `--image-url` input(s) to an image-to-SVG model (such as
+Baidu Qianfan's `unlimited-svg`) over the chat-completions protocol and writes
+an `.svg` file:
+
+```bash
+aigc-cli image --svg --image-url image.png -P baidu -m unlimited-svg
+# → image.svg in the global -o directory (default: current directory)
+
+aigc-cli image --svg --image-url image.png -P baidu -m unlimited-svg \
+  --temperature 0 --max-output 30000 --preview
+```
+
+Provider configuration:
+
+```yaml
+providers:
+  baidu:
+    type: openai
+    api_key: "bce-v3/..."            # Qianfan API key (Bearer)
+    base_url: "https://qianfan.baidubce.com/v2"
+```
+
+- Provider and model must be selected explicitly (`-P baidu -m unlimited-svg`);
+  `--svg` does not inherit `defaults.image.provider/model`, so a text-to-image
+  model is not used by accident.
+- The output name comes from the first input: local `image.png` or URL
+  `.../a.png?token=x` becomes `<output-dir>/image.svg` / `a.svg`; when no usable
+  filename is available it falls back to `output.svg`.
+- Accepts local image paths, HTTP(S) URLs and `data:image/...` data URIs.
+  Multiple `--image-url` values are all sent in one request; whether they are
+  accepted is up to the model/provider.
+- The fixed prompt is `<image> SVG:`. `--temperature` is sent in the request
+  (default 0.5) and `--max-output` maps to `max_tokens` (default 30000, max
+  32768).
+- Streaming is used internally with a 5001-second default timeout; `--timeout`
+  overrides it.
+- The `<svg>...</svg>` element is extracted and checked for well-formed XML;
+  a missing `xmlns` is added automatically. Truncated or invalid output
+  (`finish_reason != stop` or no complete SVG) returns a clear error.
+- `--preview` opens the generated SVG with the system default application.
+- `--edit` / `--decode` / `--compress` / `--prompt` / `--mask-url` / `--json` /
+  `--inject-json` / `--output-format` cannot be combined with `--svg` and
+  return an error.
+- `--dry-run` prints the equivalent Chat Completions curl.
 
 ## Decode Mode (--decode)
 

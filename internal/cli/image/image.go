@@ -47,6 +47,15 @@ Edit mode (--edit):
   With --edit, a --json object's keys become multipart form fields (files
   still come from -i); a standalone --json is verbatim passthrough.
 
+SVG mode (--svg):
+  Converts --image-url input(s) to an SVG file with an image-to-SVG chat model
+  such as Baidu Qianfan's unlimited-svg. Uses the model's chat-completions
+  protocol (not the image generation API), streams internally and writes
+  <name>.svg next to the output directory (-o). Select the provider and model
+  explicitly (e.g. -P baidu -m unlimited-svg); --temperature and --max-output
+  tune sampling and output length. --preview opens the SVG with the system
+  default application.
+
 Decode mode (--decode):
   --image-url also accepts base64 text files (data URI or raw base64) and
   inline data: URIs; --decode converts them to real images before upload.
@@ -64,11 +73,23 @@ Examples:
   aigc-cli image --edit --model "grok-imagine-1.5-edit-apimart" --prompt "Cyberpunk style" --image-url img.png -n 2
   aigc-cli image --decode --image-url image.txt
   aigc-cli image --decode --output-format png --image-url image.txt
-  aigc-cli image --edit --decode --image-url image.txt --prompt "Make it cinematic"`,
+  aigc-cli image --edit --decode --image-url image.txt --prompt "Make it cinematic"
+  aigc-cli image --svg --image-url image.png -P baidu -m unlimited-svg
+  aigc-cli image --svg --image-url image.png -P baidu -m unlimited-svg --temperature 0 --preview`,
 	RunE: runImageGenerate,
 }
 
 func runImageGenerate(cmd *cobra.Command, args []string) error {
+	// ----- Image-to-SVG mode (must be before buildImageRequest) -----
+	// Uses the chat-completions protocol of image-to-SVG models (e.g. Unlimited-SVG)
+	// instead of the image generation API.
+	if genSVG {
+		return runImageSVG(cmd)
+	}
+	if cmd != nil && (cmd.Flags().Changed("temperature") || cmd.Flags().Changed("max-output")) {
+		return fmt.Errorf("--temperature and --max-output require --svg")
+	}
+
 	// ----- Pure local compression mode (must be before buildImageRequest) -----
 	// When --compress is set and no --prompt, skip API and compress local files directly.
 	if genCompress != "" && genPrompt == "" {
