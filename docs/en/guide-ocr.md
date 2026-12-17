@@ -117,6 +117,54 @@ aigc-cli ocr scan invoice.png --provider deepseek -o -
 - Output is still `<name>.md` (page texts separated by a blank line); `-o -`
   prints to stdout.
 
+### Unlimited-OCR-2 (Baidu Qianfan)
+
+Baidu Qianfan's `unlimited-ocr-2` is an OpenAI-compatible Chat Completions
+model that recognises images, PDFs or HTTP(S) URLs in one call and returns
+layout-aware Markdown with headings, tables, formulas and reading order. The
+CLI converts the model's `<PAGE>/<BLOCK>/<FORK>` markup to Markdown
+automatically:
+
+```yaml
+providers:
+  baidu:
+    type: openai
+    api_key: "bce-v3/..."            # Qianfan API key (Bearer)
+    base_url: "https://qianfan.baidubce.com/v2"
+
+defaults:
+  ocr:
+    provider: "baidu"
+    model: "unlimited-ocr-2"
+```
+
+Or keep the default OCR config and select it per run:
+
+```bash
+aigc-cli ocr scan report.pdf --provider baidu --model unlimited-ocr-2
+aigc-cli ocr scan https://example.com/report.pdf --provider baidu -m unlimited-ocr-2
+aigc-cli ocr scan scan.png --provider baidu -m unlimited-ocr-2 -o -   # print to stdout
+```
+
+- Accepts local images, local PDFs (sent as base64 data URLs) and HTTP(S)
+  URLs. The model id is fixed to `unlimited-ocr-2`; select it with `--model`,
+  `defaults.ocr.model` or `providers.*.model`.
+- The request is streamed internally with a default timeout of 5001 seconds;
+  `--timeout` overrides it.
+- Output omits headers, footers and page numbers by default; titles become
+  `#` headings, tables keep HTML `<table>`, equations become LaTeX `$$...$$`,
+  algorithms get code fences, and cross-page `append_text` / `append_table`
+  fragments merge into the previous page. Image/chart regions emit a
+  placeholder note instead of cropped original pixels.
+- If the response does not end with `finish_reason=stop`, a truncation warning
+  is included.
+- Output is written to `<name>.md` (URL input writes in the current directory);
+  `-o -` prints to stdout and `--preview` previews the result.
+- `--prompt` / `--ask` / `--lang` / `--pages` / `--engine` / `--spellcheck` /
+  `--json` / `--inject-json` / `--purpose` have no effect on this model (a
+  warning is printed when explicitly set). The model recognises the whole file
+  at once and takes no custom prompt.
+
 ### PaddleOCR-VL (async jobs)
 
 Baidu AI Studio's PaddleOCR-VL uses an **async job** protocol: submit a file,

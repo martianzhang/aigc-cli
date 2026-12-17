@@ -180,6 +180,38 @@ aigc-cli ocr scan invoice.png --provider deepseek -o -
 - `--model` / `--prompt` / `--lang` / `--engine` / `--pages` / `--json` / `--inject-json` 对该端点无效，显式使用会提示忽略（`--pages` 不生效是因为服务端一次识别整份文件）。
 - 输出仍写 `<name>.md`（逐页文本以空行分隔），`-o -` 打印到 stdout。
 
+### Unlimited-OCR-2（百度千帆）
+
+百度千帆的 `unlimited-ocr-2` 是 OpenAI 兼容 Chat Completions 模型，可一次识别图片、PDF 或 HTTP(S) URL，返回带标题、表格、公式和阅读顺序的版面感知 Markdown。CLI 会自动把模型返回的 `<PAGE>/<BLOCK>/<FORK>` 结构转换为 Markdown：
+
+```yaml
+providers:
+  baidu:
+    type: openai
+    api_key: "bce-v3/..."            # 千帆 API Key（Bearer）
+    base_url: "https://qianfan.baidubce.com/v2"
+
+defaults:
+  ocr:
+    provider: "baidu"
+    model: "unlimited-ocr-2"
+```
+
+也可以不改默认配置，直接临时指定：
+
+```bash
+aigc-cli ocr scan report.pdf --provider baidu --model unlimited-ocr-2
+aigc-cli ocr scan https://example.com/report.pdf --provider baidu -m unlimited-ocr-2
+aigc-cli ocr scan scan.png --provider baidu -m unlimited-ocr-2 -o -   # 打印到 stdout
+```
+
+- 支持本地图片、本地 PDF（CLI 以 base64 data URL 提交）和 HTTP(S) URL；模型固定 ID 为 `unlimited-ocr-2`，可用 `--model` / `defaults.ocr.model` / `providers.*.model` 指定。
+- 请求在内部使用流式返回，默认超时 5001 秒；`--timeout` 可覆盖。
+- 输出默认省略页眉、页脚和页码；标题转为 `#` 级标题，表格保留 HTML `<table>`，公式转为 LaTeX `$$...$$`，代码块自动加围栏，跨页续接的 `append_text` / `append_table` 会合并到前页。图片/图表区域只输出占位说明，不会裁剪原图。
+- 若模型未以 `finish_reason=stop` 结束，输出会带截断警告。
+- 输出写 `<name>.md`（URL 输入写到当前目录），`-o -` 打印到 stdout，`--preview` 预览。
+- `--prompt` / `--ask` / `--lang` / `--pages` / `--engine` / `--spellcheck` / `--json` / `--inject-json` / `--purpose` 对该模型无效，显式使用会提示忽略（模型一次识别整份文件，不接受自定义提示词）。
+
 ### PaddleOCR-VL（异步任务）
 
 百度 AI Studio 的 PaddleOCR-VL 走**异步任务**：先 `POST` 提交文件，再轮询任务状态，完成后下载 JSONL 结果。返回的是版面感知的 Markdown（标题、表格、公式、阅读顺序），适合整份 PDF / 扫描件。

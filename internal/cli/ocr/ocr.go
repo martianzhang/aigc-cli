@@ -25,7 +25,9 @@ fully offline. Run 'aigc-cli ocr init' once to download the models.
 
 Online: any OpenAI-compatible or Ollama vision model via
 defaults.ocr.provider, DeepSeek's POST /v1/tools/ocr (server-side OCR for
-PDF, Word, PowerPoint and images), PaddleOCR-VL's async job API (submit → poll
+PDF, Word, PowerPoint and images), Baidu Qianfan's Unlimited-OCR-2
+(OpenAI-compatible chat model for images, PDFs and HTTP URLs that returns
+layout-aware Markdown), PaddleOCR-VL's async job API (submit → poll
 → layout-aware Markdown; local files or HTTP URLs, model PaddleOCR-VL-1.8 by
 default), or a document-parse provider — a config entry with type: somark
 (hosted SoMark, free OXR, or self-hosted OXR) that turns a whole PDF into
@@ -38,6 +40,7 @@ subcommand: run 'aigc-cli ocr scan --help' for the full list.`,
 	Example: `  aigc-cli ocr init                             # download OCR models first
   aigc-cli ocr scan invoice.png
   aigc-cli ocr scan report.pdf --pages "1-3"    # PDF pages, --engine auto|pdf|ocr
+  aigc-cli ocr scan report.pdf --provider baidu --model unlimited-ocr-2
   aigc-cli ocr scan report.pdf --provider paddleocr
   aigc-cli ocr scan https://example.com/report.pdf --provider paddleocr
   aigc-cli ocr scan paper.pdf --provider somark # type: somark provider from config
@@ -68,6 +71,7 @@ var ocrScanCmd = &cobra.Command{
   aigc-cli ocr scan invoice.png --preview
   aigc-cli ocr scan invoice.png -o -                # print to stdout, write no file
   aigc-cli ocr scan report.pdf --pages "1-3"
+  aigc-cli ocr scan report.pdf --provider baidu --model unlimited-ocr-2
   aigc-cli ocr scan report.pdf --provider deepseek --purpose rich_layout_recognition`,
 }
 

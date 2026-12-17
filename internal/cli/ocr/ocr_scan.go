@@ -51,6 +51,14 @@ func runOCRScan(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// ── Unlimited-OCR-2 (Baidu Qianfan chat model) ──
+	// Accepts images, PDFs and HTTP(S) URLs directly, so it runs before local
+	// PDF extraction. It takes no prompt and returns layout markup that the
+	// provider layer converts to Markdown.
+	if provider.IsUnlimitedOCR2Model(selectedOCRModel(p)) {
+		return scanWithUnlimitedOCR2(cmd, p, inputPath)
+	}
+
 	// ── Document-parse providers (SoMark / OXR) ──
 	// These parse the whole document server-side: no local text extraction,
 	// no per-page OCR, and no prompt. Handle images and PDFs identically.
@@ -93,10 +101,8 @@ func runOCRScan(cmd *cobra.Command, args []string) error {
 	// Global fallback (empty p.Name, type=openai) skips online mode.
 	if provider.IsOnlineProvider(p) {
 		// Model priority: --model flag > p.Model (from provider config)
-		if ocrScanModel != "" {
-			p.Model = ocrScanModel
-		} else if options.Shared.Model != "" {
-			p.Model = options.Shared.Model
+		if model := selectedOCRModel(p); model != "" {
+			p.Model = model
 		}
 		if p.Model == "" {
 			return fmt.Errorf("model is required for online OCR: set via --model flag or providers.%s.model in config.yaml", p.Name)
@@ -164,8 +170,23 @@ func scanImage(cmd *cobra.Command, img image.Image, inputPath string) error {
 	return saveOCRResult(cmd, result, inputPath)
 }
 
+// selectedOCRModel resolves the online OCR model with the established
+// precedence: --model flag > global model flag > provider/default model.
+func selectedOCRModel(p *provider.EffectiveProvider) string {
+	if ocrScanModel != "" {
+		return ocrScanModel
+	}
+	if options.Shared.Model != "" {
+		return options.Shared.Model
+	}
+	if p != nil {
+		return p.Model
+	}
+	return ""
+}
+
 // isRemoteInput reports whether inputPath is an HTTP(S) URL rather than a
-// local file. Only PaddleOCR accepts remote URLs.
+// local file. PaddleOCR and Unlimited-OCR-2 accept remote URLs.
 func isRemoteInput(inputPath string) bool {
 	lower := strings.ToLower(strings.TrimSpace(inputPath))
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
