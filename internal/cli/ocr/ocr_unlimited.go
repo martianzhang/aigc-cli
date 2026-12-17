@@ -1,15 +1,22 @@
 package ocr
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/martianzhang/aigc-cli/internal/fsutil"
+	"github.com/martianzhang/aigc-cli/internal/imgcodec"
 	"github.com/martianzhang/aigc-cli/internal/ocr"
 	"github.com/martianzhang/aigc-cli/internal/options"
+	"github.com/martianzhang/aigc-cli/internal/pdf"
 	"github.com/martianzhang/aigc-cli/internal/provider"
+	"github.com/martianzhang/aigc-cli/internal/service"
 	"github.com/martianzhang/aigc-cli/internal/ui"
 )
 
@@ -25,10 +32,13 @@ func scanWithUnlimitedOCR2(cmd *cobra.Command, p *provider.EffectiveProvider, in
 	}
 
 	document := ocr.ParseUnlimitedOCR(result.Content)
-	markdown := document.Markdown(ocr.UnlimitedMarkdownOptions{Incomplete: !result.Complete})
 	for _, warning := range document.Warnings {
 		ui.Eprintf("⚠ %s\n", warning)
 	}
+	if !writesToStdout(options.Shared.OutputDir) && document.HasImageBlocks() {
+		cropUnlimitedOCR2Images(inputPath, document)
+	}
+	markdown := document.Markdown(ocr.UnlimitedMarkdownOptions{Incomplete: !result.Complete})
 	if !result.Complete {
 		if result.FinishReason != "" {
 			ui.Eprintf("⚠ response finished with %s; output may be truncated\n", result.FinishReason)
@@ -64,6 +74,106 @@ func scanWithUnlimitedOCR2(cmd *cobra.Command, p *provider.EffectiveProvider, in
 		printText(markdown)
 	}
 	return nil
+}
+
+// cropUnlimitedOCR2Images loads the source page image(s) and crops image/chart
+// blocks into <name>.assets/ next to the Markdown output, rewriting links in
+// the parsed document. Failures are warnings; OCR output is still written.
+func cropUnlimitedOCR2Images(inputPath string, document *ocr.UnlimitedDocument) {
+	base := paddleOutputBase(inputPath)
+	assetDir := base + ".assets"
+	pageImages, cleanup, loadWarnings := unlimitedOCR2PageImages(inputPath)
+	if cleanup != nil {
+		defer cleanup()
+	}
+	for _, warning := range loadWarnings {
+		ui.Eprintf("⚠ %s\n", warning)
+	}
+	if len(pageImages) == 0 {
+		return
+	}
+	saved, warnings := ocr.CropUnlimitedImages(document, pageImages, assetDir, filepath.Base(assetDir))
+	for _, warning := range warnings {
+		ui.Eprintf("⚠ %s\n", warning)
+	}
+	if len(saved) > 0 {
+		ui.Eprintf("Saved: %d image(s) in %s\n", len(saved), filepath.Base(assetDir))
+	}
+}
+
+// unlimitedOCR2PageImages returns the source page images used for cropping.
+// Local images are used directly; PDFs are rendered to PNG pages with mutool;
+// HTTP(S) inputs are downloaded first. The returned cleanup may be nil.
+func unlimitedOCR2PageImages(inputPath string) ([]string, func(), []string) {
+	trimmed := strings.TrimSpace(inputPath)
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		data, err := service.FetchBytes(trimmed)
+		if err != nil {
+			return nil, nil, []string{fmt.Sprintf("download source for image crops: %v", err)}
+		}
+		tmpDir, err := os.MkdirTemp("", "aigc-cli-ocr2-src-*")
+		if err != nil {
+			return nil, nil, []string{fmt.Sprintf("create temp dir for image crops: %v", err)}
+		}
+		cleanup := func() { _ = os.RemoveAll(tmpDir) }
+		if bytes.HasPrefix(data, []byte("%PDF-")) {
+			srcPath := filepath.Join(tmpDir, "source.pdf")
+			if err := fsutil.WriteFileAtomic(srcPath, data, 0644); err != nil {
+				cleanup()
+				return nil, nil, []string{fmt.Sprintf("save source PDF: %v", err)}
+			}
+			images, err := pdf.RenderToImages(srcPath, tmpDir, 300)
+			if err != nil {
+				cleanup()
+				return nil, nil, []string{fmt.Sprintf("render PDF pages for image crops: %v", err)}
+			}
+			return images, cleanup, nil
+		}
+		ext := imgcodec.SniffImageExt(data)
+		if ext == "" {
+			ext = ".img"
+		}
+		srcPath := filepath.Join(tmpDir, "source"+ext)
+		if err := fsutil.WriteFileAtomic(srcPath, data, 0644); err != nil {
+			cleanup()
+			return nil, nil, []string{fmt.Sprintf("save source image for image crops: %v", err)}
+		}
+		return []string{srcPath}, cleanup, nil
+	}
+
+	if isUnlimitedPDFPath(trimmed) {
+		tmpDir, err := os.MkdirTemp("", "aigc-cli-ocr2-pdf-*")
+		if err != nil {
+			return nil, nil, []string{fmt.Sprintf("create temp dir for image crops: %v", err)}
+		}
+		cleanup := func() { _ = os.RemoveAll(tmpDir) }
+		images, err := pdf.RenderToImages(trimmed, tmpDir, 300)
+		if err != nil {
+			cleanup()
+			return nil, nil, []string{fmt.Sprintf("render PDF pages for image crops: %v", err)}
+		}
+		return images, cleanup, nil
+	}
+
+	return []string{trimmed}, nil, nil
+}
+
+func isUnlimitedPDFPath(path string) bool {
+	if strings.EqualFold(filepath.Ext(path), ".pdf") {
+		return true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	buf := make([]byte, 5)
+	n, err := io.ReadFull(f, buf)
+	if err != nil && err != io.ErrUnexpectedEOF {
+		return false
+	}
+	return string(buf[:n]) == "%PDF-"
 }
 
 // flagsIgnoredByUnlimitedOCR2 lists flags that Unlimited-OCR-2 does not use.

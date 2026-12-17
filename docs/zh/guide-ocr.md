@@ -207,7 +207,8 @@ aigc-cli ocr scan scan.png --provider baidu -m unlimited-ocr-2 -o -   # 打印�
 
 - 支持本地图片、本地 PDF（CLI 以 base64 data URL 提交）和 HTTP(S) URL；模型固定 ID 为 `unlimited-ocr-2`，可用 `--model` / `defaults.ocr.model` / `providers.*.model` 指定。
 - 请求在内部使用流式返回，默认超时 5001 秒；`--timeout` 可覆盖。
-- 输出默认省略页眉、页脚和页码；标题转为 `#` 级标题，表格保留 HTML `<table>`，公式转为 LaTeX `$$...$$`，代码块自动加围栏，跨页续接的 `append_text` / `append_table` 会合并到前页。图片/图表区域只输出占位说明，不会裁剪原图。
+- 输出默认省略页眉、页脚和页码；标题转为 `#` 级标题，表格保留 HTML `<table>`，公式转为 LaTeX `$$...$$`，代码块自动加围栏，跨页续接的 `append_text` / `append_table` 会合并到前页。
+- 图片/图表区域会按模型给出的 0–1000 归一化坐标从源页面裁剪，保存到 `<name>.assets/`（`page-<页索引>-layout-<块索引>.png`），并把 Markdown 中的区域改写为 `![说明](<name>.assets/...)`。本地图片直接裁剪；本地 PDF 通过 `mutool` 渲染页面后裁剪；URL 输入会先下载源文件再裁剪。裁剪失败（缺 `mutool`、页面解码失败、无有效坐标等）只打印警告并保留占位说明，不影响 OCR 结果。`-o -` 不写文件，保留占位说明。
 - 若模型未以 `finish_reason=stop` 结束，输出会带截断警告。
 - 输出写 `<name>.md`（URL 输入写到当前目录），`-o -` 打印到 stdout，`--preview` 预览。
 - `--prompt` / `--ask` / `--lang` / `--pages` / `--engine` / `--spellcheck` / `--json` / `--inject-json` / `--purpose` 对该模型无效，显式使用会提示忽略（模型一次识别整份文件，不接受自定义提示词）。

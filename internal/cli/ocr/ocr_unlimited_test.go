@@ -2,6 +2,9 @@ package ocr
 
 import (
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +17,26 @@ import (
 	"github.com/martianzhang/aigc-cli/internal/provider"
 	"github.com/martianzhang/aigc-cli/internal/types"
 )
+
+func writeOCRTestPNG(t *testing.T, path string) {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	for y := 0; y < 4; y++ {
+		for x := 0; x < 4; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: 200, A: 255})
+		}
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func unlimitedOCR2Server(t *testing.T, finishReason string) *httptest.Server {
 	t.Helper()
@@ -83,6 +106,70 @@ func TestScanWithUnlimitedOCR2_StdoutNoFile(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(input), "doc.md")); !os.IsNotExist(err) {
 		t.Errorf("-o - must not write a markdown file (stat err = %v)", err)
+	}
+}
+
+func TestScanWithUnlimitedOCR2_CropsImages(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		content := `<PAGE><BLOCK>image[0, 0, 1000, 1000]<FORK>Figure 1` +
+			`<BLOCK>text[0, 0, 500, 100]<FORK>Caption`
+		payload, _ := json.Marshal(map[string]any{
+			"id": "as-img", "model": "unlimited-ocr-2",
+			"choices": []any{map[string]any{
+				"delta": map[string]any{"content": content}, "finish_reason": "stop",
+			}},
+		})
+		io.WriteString(w, "data: "+string(payload)+"\n\n")
+		io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	withShared(t, options.SharedConfig{})
+
+	inputDir := t.TempDir()
+	input := filepath.Join(inputDir, "doc.png")
+	writeOCRTestPNG(t, input)
+	p := &provider.EffectiveProvider{Name: "baidu", APIKey: "sk-test", BaseURL: srv.URL + "/v2"}
+	if err := scanWithUnlimitedOCR2(nil, p, input); err != nil {
+		t.Fatalf("scanWithUnlimitedOCR2: %v", err)
+	}
+	md, err := os.ReadFile(filepath.Join(inputDir, "doc.md"))
+	if err != nil {
+		t.Fatalf("read markdown output: %v", err)
+	}
+	if !strings.Contains(string(md), "![Figure 1](doc.assets/page-0-layout-0.png)") {
+		t.Errorf("markdown missing localized crop link:\n%s", md)
+	}
+	if _, err := os.Stat(filepath.Join(inputDir, "doc.assets", "page-0-layout-0.png")); err != nil {
+		t.Errorf("cropped asset missing: %v", err)
+	}
+}
+
+func TestScanWithUnlimitedOCR2_StdoutSkipsImageCrops(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		content := `<PAGE><BLOCK>image[0, 0, 1000, 1000]<FORK>Figure 1`
+		payload, _ := json.Marshal(map[string]any{
+			"id": "as-img", "model": "unlimited-ocr-2",
+			"choices": []any{map[string]any{
+				"delta": map[string]any{"content": content}, "finish_reason": "stop",
+			}},
+		})
+		io.WriteString(w, "data: "+string(payload)+"\n\n")
+		io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	withShared(t, options.SharedConfig{OutputDir: "-"})
+
+	inputDir := t.TempDir()
+	input := filepath.Join(inputDir, "doc.png")
+	writeOCRTestPNG(t, input)
+	p := &provider.EffectiveProvider{Name: "baidu", APIKey: "sk-test", BaseURL: srv.URL + "/v2"}
+	if err := scanWithUnlimitedOCR2(nil, p, input); err != nil {
+		t.Fatalf("scanWithUnlimitedOCR2: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(inputDir, "doc.assets")); !os.IsNotExist(err) {
+		t.Errorf("-o - must not create an assets dir (stat err = %v)", err)
 	}
 }
 

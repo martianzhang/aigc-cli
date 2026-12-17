@@ -154,8 +154,15 @@ aigc-cli ocr scan scan.png --provider baidu -m unlimited-ocr-2 -o -   # print to
 - Output omits headers, footers and page numbers by default; titles become
   `#` headings, tables keep HTML `<table>`, equations become LaTeX `$$...$$`,
   algorithms get code fences, and cross-page `append_text` / `append_table`
-  fragments merge into the previous page. Image/chart regions emit a
-  placeholder note instead of cropped original pixels.
+  fragments merge into the previous page.
+- Image/chart regions are cropped from the source page using the model's
+  0-1000 normalized bbox and saved to `<name>.assets/`
+  (`page-<page>-layout-<block>.png`); the Markdown block becomes
+  `![caption](<name>.assets/...)`. Local images are cropped directly; local
+  PDFs are rendered to page images with `mutool` first; URL inputs are
+  downloaded before cropping. Crop failures (missing `mutool`, undecodable
+  pages, invalid bbox, …) only print warnings and keep the placeholder text so
+  OCR output is still written. `-o -` writes no files and keeps placeholders.
 - If the response does not end with `finish_reason=stop`, a truncation warning
   is included.
 - Output is written to `<name>.md` (URL input writes in the current directory);

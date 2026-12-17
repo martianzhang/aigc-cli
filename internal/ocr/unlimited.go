@@ -30,6 +30,8 @@ type UnlimitedBlock struct {
 	Level     int    // heading level for titles; 0 when not present
 	Text      string
 	TableHTML string // populated for table blocks containing <table>
+	BBox      []int  // normalized [x1, y1, x2, y2] in 0-1000; nil when absent/invalid
+	ImagePath string // relative cropped image path for image/chart blocks; empty keeps placeholder
 }
 
 // UnlimitedMarkdownOptions controls Markdown rendering.
@@ -143,6 +145,8 @@ func parseUnlimitedBlock(raw string, pageIndex int, doc *UnlimitedDocument) Unli
 	y2, _ := strconv.Atoi(match[6])
 	if x1 < 0 || x1 > x2 || x2 > 1000 || y1 < 0 || y1 > y2 || y2 > 1000 {
 		doc.Warnings = append(doc.Warnings, fmt.Sprintf("Invalid bbox in segment %d; geometry omitted", pageIndex))
+	} else {
+		block.BBox = []int{x1, y1, x2, y2}
 	}
 
 	if block.Type == "table" && unlimitedTableRe.MatchString(content) {
@@ -331,6 +335,22 @@ func (d *UnlimitedDocument) PageCount() int {
 	return len(d.Pages)
 }
 
+// HasImageBlocks reports whether any page contains an image or chart block
+// that could be cropped from the source page image.
+func (d *UnlimitedDocument) HasImageBlocks() bool {
+	if d == nil {
+		return false
+	}
+	for _, page := range d.Pages {
+		for _, block := range page.Blocks {
+			if block.Type == "image" || block.Type == "chart" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Markdown renders the parsed document as Markdown following Baidu's official
 // to_markdown.py conventions.
 func (d *UnlimitedDocument) Markdown(opts UnlimitedMarkdownOptions) string {
@@ -352,6 +372,25 @@ func (d *UnlimitedDocument) Markdown(opts UnlimitedMarkdownOptions) string {
 		}
 	}
 	return strings.TrimRightFunc(strings.Join(parts, "\n\n"), unicode.IsSpace)
+}
+
+// quoteUnlimitedImagePath percent-encodes a relative asset path like Python's
+// urllib.parse.quote(path, safe="/.-_~").
+func quoteUnlimitedImagePath(path string) string {
+	const upperHex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(path); i++ {
+		c := path[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+			c == '/' || c == '.' || c == '-' || c == '_' || c == '~' {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte(upperHex[c>>4])
+		b.WriteByte(upperHex[c&0x0f])
+	}
+	return b.String()
 }
 
 func renderUnlimitedBlock(block UnlimitedBlock) string {
@@ -413,6 +452,16 @@ func renderUnlimitedBlock(block UnlimitedBlock) string {
 		fence := strings.Repeat("`", fenceLen)
 		return fence + "\n" + text + "\n" + fence
 	case "image", "chart":
+		if block.ImagePath != "" {
+			alt := strings.Join(strings.Split(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"), "\n"), " ")
+			alt = strings.ReplaceAll(alt, "\\", "\\\\")
+			alt = strings.ReplaceAll(alt, "[", "\\[")
+			alt = strings.ReplaceAll(alt, "]", "\\]")
+			if alt == "" {
+				alt = "Image"
+			}
+			return "![" + alt + "](" + quoteUnlimitedImagePath(block.ImagePath) + ")"
+		}
 		const placeholder = "[Image region: crop not exported; original page image required.]"
 		if text != "" {
 			return text + "\n\n" + placeholder
